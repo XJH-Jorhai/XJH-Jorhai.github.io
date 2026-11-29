@@ -15,7 +15,6 @@
  */
 import * as THREE from 'three';
 import {MToonMaterial, VRMSpringBoneCollider, VRMSpringBoneColliderShapeCapsule, VRMSpringBoneJoint, type VRMSpringBoneColliderGroup, type VRM} from '@pixiv/three-vrm';
-import {bow as ribbonBow} from './headwear';
 
 export const CLOTHES = {
   // grey with a little lavender, as on the no-hat sheet (the palette's coat colour read too purple in 3D)
@@ -88,13 +87,13 @@ function pattern(size:number,draw:(x:CanvasRenderingContext2D,s:number)=>void){
   const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
 }
 /** Cable knit: ribs with a twisted cable down the middle (greyscale; the material colour tints it). */
-const knit=()=>pattern(128,(x,s)=>{
+export const knit=()=>pattern(128,(x,s)=>{
   x.fillStyle='#fff';x.fillRect(0,0,s,s);
   for(let i=0;i<8;i++){x.fillStyle=i%2?'#e6e6e6':'#f8f8f8';x.fillRect(i*s/8,0,s/16,s);}
   x.strokeStyle='#d2d2d2';x.lineWidth=s/22;
   for(let k=0;k<2;k++){x.beginPath();for(let y=0;y<=s;y+=2){const px=s/2+Math.sin((y/s)*Math.PI*2+k*Math.PI)*s/10;y?x.lineTo(px,y):x.moveTo(px,y);}x.stroke();}
 });
-const rib=()=>pattern(64,(x,s)=>{x.fillStyle='#fff';x.fillRect(0,0,s,s);for(let i=0;i<8;i++){x.fillStyle='#e4e4e4';x.fillRect(i*s/8,0,s/16,s);}});
+export const rib=()=>pattern(64,(x,s)=>{x.fillStyle='#fff';x.fillRect(0,0,s,s);for(let i=0;i<8;i++){x.fillStyle='#e4e4e4';x.fillRect(i*s/8,0,s/16,s);}});
 const plaid=()=>pattern(256,(x,s)=>{
   x.fillStyle=C.plaidBase;x.fillRect(0,0,s,s);
   const band=(pos:number,w:number,color:string,alpha:number)=>{x.globalAlpha=alpha;x.fillStyle=color;x.fillRect(pos*s,0,w*s,s);x.fillRect(0,pos*s,s,w*s);x.globalAlpha=1;};
@@ -150,7 +149,7 @@ export function grow(src:THREE.SkinnedMesh,g:THREE.BufferGeometry,keep:(i:number
  * a row of triangle edges along the line: smooth, where cutting whole triangles left a staircase. Vertices at one place
  * (split at UV seams) move together, so no crack opens. f returns null where the cut does not apply.
  */
-function cleanCut(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,onto?:(p:THREE.Vector3)=>void,remove=true){
+export function cleanCut(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,onto?:(p:THREE.Vector3)=>void,remove=true){
   const pos=g.attributes.position as THREE.BufferAttribute,idx=g.index!,n=pos.count,p=new THREE.Vector3();
   const key=(i:number)=>`${Math.round(pos.getX(i)*1e4)},${Math.round(pos.getY(i)*1e4)},${Math.round(pos.getZ(i)*1e4)}`,rep=new Int32Array(n),first=new Map<string,number>(),members=new Map<number,number[]>();
   for(let i=0;i<n;i++){const k=key(i),r=first.get(k)??i;if(r===i)first.set(k,i);rep[i]=r;(members.get(r)??members.set(r,[]).get(r)!).push(i);}
@@ -175,7 +174,7 @@ function cleanCut(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,onto?:
  * sleeve tubes moved with the arm bones alone. Each garment vertex takes the weights of the nearest point of the body's
  * skin (which does not tear), by `w(p)` (0 keeps its own, 1 takes the body's), so cloth and skin bend alike.
  */
-function bodyWeights(dst:THREE.SkinnedMesh,body:THREE.SkinnedMesh,w:(p:THREE.Vector3)=>number){
+export function bodyWeights(dst:THREE.SkinnedMesh,body:THREE.SkinnedMesh,w:(p:THREE.Vector3)=>number){
   const bp=body.geometry.attributes.position as THREE.BufferAttribute,bsi=body.geometry.attributes.skinIndex as THREE.BufferAttribute,bsw=body.geometry.attributes.skinWeight as THREE.BufferAttribute;
   const used=new Set<number>();{const ix=body.geometry.index!;for(let t=0;t<ix.count;t++)used.add(ix.getX(t));}
   const pts:number[]=[];for(const i of used)if(bp.getY(i)>.8)pts.push(i);
@@ -195,12 +194,12 @@ function bodyWeights(dst:THREE.SkinnedMesh,body:THREE.SkinnedMesh,w:(p:THREE.Vec
   si.needsUpdate=true;sw.needsUpdate=true;
 }
 
-function attach(src:THREE.SkinnedMesh,geo:THREE.BufferGeometry,mats:THREE.Material[]){
+export function attach(src:THREE.SkinnedMesh,geo:THREE.BufferGeometry,mats:THREE.Material[]){
   const mesh=new THREE.SkinnedMesh(geo,mats);mesh.frustumCulled=false;mesh.bind(src.skeleton,src.bindMatrix);src.parent!.add(mesh);return mesh;
 }
 
 /** Midpoint subdivision (every triangle into four), skin weights merged, so a cut can follow a smooth line. */
-function subdivide(g:THREE.BufferGeometry){
+export function subdivide(g:THREE.BufferGeometry){
   const idx=g.index!,A=g.attributes,mid=new Map<string,number>();
   const arrays:Record<string,number[]>={};for(const k of Object.keys(A))arrays[k]=Array.from((A[k] as THREE.BufferAttribute).array as ArrayLike<number>);
   const size=(k:string)=>(A[k] as THREE.BufferAttribute).itemSize;let n=(A.position as THREE.BufferAttribute).count;
@@ -301,7 +300,7 @@ function skirt(body:THREE.SkinnedMesh,vrm:VRM,mats:THREE.Material[]){
 }
 
 /** A tube along a line (from → to), radius by position t (0…1), skinned to two bones blended at the elbow. */
-function tube(body:THREE.SkinnedMesh,from:THREE.Vector3,to:THREE.Vector3,bones:[number,number],elbowT:number,radius:(t:number)=>number,t0:number,t1:number,mats:THREE.Material[]){
+export function tube(body:THREE.SkinnedMesh,from:THREE.Vector3,to:THREE.Vector3,bones:[number,number],elbowT:number,radius:(t:number)=>number,t0:number,t1:number,mats:THREE.Material[]){
   const d=to.clone().sub(from).normalize(),u=new THREE.Vector3(0,1,0).projectOnPlane(d).normalize(),v=d.clone().cross(u);
   const rings=28,seg=40,P:number[]=[],U:number[]=[],SI:number[]=[],SW:number[]=[],I:number[]=[];
   for(let r=0;r<=rings;r++){
@@ -327,233 +326,9 @@ export function clothes(vrm:VRM){
   const boneSet=(...names:string[])=>new Set(skel.bones.map((b,i)=>names.some(n=>b.name.includes(n))?i:-1).filter(i=>i>=0));
   const dominant=(g:THREE.BufferGeometry,i:number)=>{const si=g.attributes.skinIndex!,sw=g.attributes.skinWeight!;let b=0,w=0;for(let k=0;k<4;k++)if(sw.getComponent(i,k)>w){w=sw.getComponent(i,k);b=si.getComponent(i,k);}return b;};
   vrm.scene.updateMatrixWorld(true);
-  const rest=(n:Bone)=>body.worldToLocal(vrm.humanoid.getRawBoneNode(n)!.getWorldPosition(new THREE.Vector3()));
   const boneIndex=(n:Bone)=>skel.bones.indexOf(vrm.humanoid.getRawBoneNode(n) as THREE.Bone);
 
-  // --- shirt and cardigan body, from the T-shirt (subdivided, so the V follows a straight line). The
-  // T-shirt's short sleeves are cut off both: the arms get whole sleeves of their own (below), so nothing
-  // lies in layers over the arm.
-  const tee=subdivide(tops.geometry),centreZ=.03,seam=Math.abs(rest('leftUpperArm').x)+C.seam;
-  // a T-shirt vertex is sleeve if it moves with the arm and lies beyond the seam
-  const shL=rest('leftUpperArm');
-  // by shape, not by bone (some of the sleeve moves with the chest): beyond the seam and within the armhole's circle round the arm
-  const sleeve=(_:number,p:THREE.Vector3)=>Math.abs(p.x)>seam&&Math.hypot(p.y-shL.y,p.z-shL.z)<C.armhole;
-  const offArm=(i:number,p:THREE.Vector3)=>!sleeve(i,p);
-  // each arm's axis, from the seam to the wrist, and the sleeve's radius along it (0…1): a balloon over
-  // the forearm. The cardigan keeps the T-shirt's own sleeve and draws it in, step by step, onto this
-  // shape; where it ends the tube carries on with the same radius. So the shoulder has no join at all,
-  // and the one join there is (sleeve hem to tube) is two equal circles.
-  const smooth=(a:number,b:number,x:number)=>{const k=Math.min(1,Math.max(0,(x-a)/(b-a)));return k*k*(3-2*k);};
-  const arms=(['left','right'] as const).map(side=>{
-    const sh=rest(`${side}UpperArm` as Bone),sign=Math.sign(sh.x),wr=rest(`${side}Hand` as Bone);
-    const from=new THREE.Vector3(sign*seam,sh.y-.006,sh.z),to=wr.clone().add(new THREE.Vector3(sign*.004,0,0));
-    // a balloon, as on the sheet: slim at the shoulder, fullest over the forearm (three quarters down), then gathered
-    // into the cuff (was fullest at the elbow, a plain tube)
-    const radius=(t:number)=>C.sleeve[0]+C.sleeve[1]*Math.sin(Math.PI*Math.min(1,Math.max(0,t/.86))**C.sleeve[2])**.85;
-    return {side,sh,sign,from,to,radius};
-  });
-  // the T-shirt's crew neck (its band turns inside, above 1.306 m) goes from both: the shirt's collar
-  // (below) closes the neck instead; cut into a V, the band folded into dark flaps
-  const neckBand=(_:number,p:THREE.Vector3)=>p.y>C.neckline&&Math.hypot(p.x/.075,(p.z+.022)/.07)<1; // only round the neck, not the shoulders
-  // the shirt: a hair inside the T-shirt, tucked into the skirt
-  const shirt=grow(tops,tee,(i,p)=>p.y>C.waist-.01&&offArm(i,p),()=>-.004,p=>[p.x,p.y],dress(baseMat!,undefined,C.shirt,C.shirtShade,null)); // (its neck: cut cleanly below)
-  const inV=(p:THREE.Vector3)=>p.z>centreZ&&p.y>C.vBottom&&Math.abs(p.x)<C.vWidth*(p.y-C.vBottom)/(C.vTop-C.vBottom);
-  const vHalf=(y:number)=>C.vWidth*(y-C.vBottom)/(C.vTop-C.vBottom);
-  const coatMats=dress(baseMat!,baseOutline,C.coat,C.coatShade,knit());coatMats[0]!.side=THREE.FrontSide; // its inside never shows through the V
-  // its outline is a darker lavender, not the site's navy: seen through the V it is the inside of the knit
-  coatMats[1]!.userData.outline=C.coatInside;
-  let coatNeckF:(p:THREE.Vector3)=>number|null=()=>null,shirtNeckF:(p:THREE.Vector3)=>number|null=()=>null;
-  const coat=grow(tops,tee,(_,p)=>!inV(p),(_,p)=>.009+(p.y<1.0?.006*Math.min(1,(1-p.y)/.13):0),
-    p=>[Math.atan2(p.x,p.z-centreZ)/(Math.PI*2)*9,p.y*7],coatMats,
-    // the V's edges are straight: a vertex inside the opening goes to the edge on its side
-    p=>{p.x=(p.x<0?-1:1)*Math.max(.002,vHalf(p.y));},neckBand);
-  // the hem: from the T-shirt's down to the sheet's (only the part below 0.95 m is stretched)
-  {const cp=coat.geometry.attributes.position as THREE.BufferAttribute;let low=Infinity;for(let i=0;i<cp.count;i++)low=Math.min(low,cp.getY(i));
-   for(let i=0;i<cp.count;i++){const y=cp.getY(i);if(y<.95)cp.setY(i,.95-(.95-y)*(.95-C.hem)/(.95-low));}cp.needsUpdate=true;}
-  // Clean necklines (the user, 2026-11-29: the neck was in fragments, and a larger collar only covered them): the T-shirt's
-  // crew neck, cut out triangle by triangle, left both the cardigan's and the shirt's tops as staircases. Each is cut
-  // along a smooth line round the neck instead: the cardigan's further out (its neckline lies on the shoulders, round
-  // the collar), the shirt's close in, where the collar's stand rises from it.
-  // Both are designed round her neck, not taken from the T-shirt (whose neck is a few coarse triangles): an upright
-  // ellipse round the neck's centre (measured off the body: z −0.027 m), and, where a garment stands up close behind
-  // the neck (an upright surface runs along an upright cut, not across it), a level line at the back of the neck. Kept:
-  // outside the ellipse, or below the level line.
-  // In front the cardigan's neckline is level with the top of the V (the V's corners and the shoulders' fronts meet
-  // in one line there; skipped, the old ragged top stood at the V's corners as flaps): there the ellipse gives way to
-  // the level line.
-  {const cz=C.neckZ,ang=(p:THREE.Vector3)=>{const a=Math.atan2(p.x,p.z-cz);return a<0?a+Math.PI*2:a;};
-   const sm=(a:number,b:number,x:number)=>{const k=Math.min(1,Math.max(0,(x-a)/(b-a)));return k*k*(3-2*k);};
-   const back=(a:number)=>sm(.25,.75,-Math.cos(a)),front=(a:number)=>sm(Math.cos(THREE.MathUtils.degToRad(60)),Math.cos(THREE.MathUtils.degToRad(30)),Math.cos(a));
-   // two cuts, blended by angle: round the neck (outside the ellipse, or below the level line behind), and in front
-   // (beyond frontR of the neck's centre, or below the V's top); f < 0 is cut away
-   const cut=(rx:number,rz:number,yBack:number,ySide:number,yFront:number|null)=>(p:THREE.Vector3)=>{const a=ang(p),h=ySide+(yBack-ySide)*back(a),r=Math.hypot(p.x,p.z-cz);
-     const round=Math.max(Math.hypot(p.x/rx,(p.z-cz)/rz)-1,10*(h-p.y));if(yFront===null)return round;
-     const fr=front(a),ahead=Math.max(10*(r-C.frontR),10*(yFront-p.y));return round*(1-fr)+ahead*fr;};
-   const fc=cut(C.coatNeck[0],C.coatNeck[1],C.coatNeckY,1.22,C.vTop+.002);
-   coatNeckF=p=>p.y<1.2?null:fc(p);
-   cleanCut(coat.geometry,coatNeckF);
-   const fs=cut(C.shirtNeck[0],C.shirtNeck[1],C.shirtNeckY,C.shirtNeckY,null);
-   shirtNeckF=p=>p.y<1.2?null:fs(p);
-   cleanCut(shirt.geometry,shirtNeckF);
-   // and only where it can be seen (the V, round the neck under the collar): out towards the shoulders, under the
-   // cardigan, it went (its arm-cut edge came out through the cardigan when she raised her arms)
-   cleanCut(shirt.geometry,p=>C.shirtHalf-Math.abs(p.x));
-   shirt.geometry.computeVertexNormals();}
-
-  // --- sleeves. The cardigan's own sleeve (the T-shirt's) is cut off just past the shoulder, in a clean ring (the
-  // user, 2026-11-29: the sleeve was in two parts, the T-shirt sleeve's ragged hem lying over the tube half way down
-  // the upper arm, with a gap at the armpit); up to the ring it is drawn onto the sleeve's shape, and the tube, from
-  // just inside the ring to the ribbed cuff, is the whole sleeve. The one join is that ring at the shoulder, where a
-  // cardigan has its armhole seam.
-  const knitMats=dress(baseMat!,baseOutline,C.coat,C.coatShade,knit()),cuffMats=dress(baseMat!,baseOutline,C.cuff,C.coatShade,rib());
-  const csi=coat.geometry.attributes.skinIndex as THREE.BufferAttribute,csw=coat.geometry.attributes.skinWeight as THREE.BufferAttribute,cp=coat.geometry.attributes.position as THREE.BufferAttribute,cu=coat.geometry.attributes.uv as THREE.BufferAttribute,q=new THREE.Vector3(),drawn:[number,number,THREE.Vector3][]=[],beyond=new Set<number>(),seamVert=new Set<number>();
-  const coatNb=new Map<number,Set<number>>();{const ix=coat.geometry.index!;for(let t=0;t<ix.count;t+=3)for(let e=0;e<3;e++){const a=ix.getX(t+e),b=ix.getX(t+(e+1)%3);(coatNb.get(a)??coatNb.set(a,new Set()).get(a)!).add(b);(coatNb.get(b)??coatNb.set(b,new Set()).get(b)!).add(a);}}
-  for(const {side,sign,from,to,radius} of arms){
-    const axis=to.clone().sub(from),len=axis.length(),dir=axis.clone().normalize();
-    const onSleeve=(v:THREE.Vector3)=>Math.sign(v.x)===sign&&Math.abs(v.x)>seam-.03&&Math.hypot(v.y-from.y,v.z-from.z)<C.armhole+.02;
-    // the seam band's upper edge, straight: a vertex next to it is moved onto it (as the bands' edges, below)
-    const seamAt=C.sleeveCut-C.armSeam,tOf=new Map<number,number>();
-    for(let i=0;i<cp.count;i++){q.fromBufferAttribute(cp,i);if(onSleeve(q))tOf.set(i,q.clone().sub(from).dot(dir)/len-seamAt);}
-    const seamSnap=new Set<number>();
-    for(const [i,f] of tOf){for(const j of coatNb.get(i)??[]){const g2=tOf.get(j);if(g2===undefined||Math.sign(g2)===Math.sign(f))continue;if(Math.abs(f)<=Math.abs(g2)&&Math.abs(f)<.03){seamSnap.add(i);break;}}}
-    const cutT=C.sleeveCut,armBone=coat.skeleton.bones.indexOf(vrm.humanoid.getRawBoneNode(`${side}UpperArm` as Bone) as THREE.Bone);
-    for(let i=0;i<cp.count;i++){
-      q.fromBufferAttribute(cp,i);if(!onSleeve(q))continue;
-      const tp=q.clone().sub(from).dot(dir)/len,t0=seamSnap.has(i)?seamAt:tp,t=Math.min(t0,cutT),c=from.clone().addScaledVector(dir,t*len),off=q.clone().sub(from.clone().addScaledVector(dir,tp*len)),d=off.length()||1;
-      if(t0>seamAt-1e-6)seamVert.add(i);
-      if(t0>cutT)beyond.add(i); // past the ring: moved onto it (and dropped where a whole triangle is past it, below)
-      const w=t0>cutT?1:smooth(-.04,cutT,t),r=d+(radius(t)+.002*(1-smooth(cutT*.4,cutT,t))-d)*w; // drawn onto the sleeve's shape: at the ring exactly on it (the tube's top, inside, meets it there)
-      q.copy(c).addScaledVector(off,r/d);cp.setXYZ(i,q.x,q.y,q.z);drawn.push([i,w,off.clone().normalize()]);
-      // Stitched (the user, 2026-11-29: the ring still showed as a lip with dark notches): towards the ring the cardigan
-      // moves with the upper arm alone, as the tube does, so posed they stay together (with the T-shirt's own weights,
-      // part chest and shoulder, the ring stood off the tube once the arms came down)
-      // (not under the arm: there the cardigan's side runs on into the sleeve, and moving with the arm alone it tore open)
-      {const k=smooth(-.03,cutT,t0)*smooth(-.35,.15,off.x*sign/d+off.y/d*.5),wts=new Map<number,number>();
-       for(let j=0;j<4;j++){const b=csi.getComponent(i,j),x=csw.getComponent(i,j)*(1-k);if(x>0)wts.set(b,(wts.get(b)??0)+x);}
-       wts.set(armBone,(wts.get(armBone)??0)+k);
-       const top=[...wts].sort((a,b)=>b[1]-a[1]).slice(0,4),sum=top.reduce((a,[,x])=>a+x,0);
-       for(let j=0;j<4;j++){csi.setComponent(i,j,top[j]?.[0]??0);csw.setComponent(i,j,(top[j]?.[1]??0)/sum);}}
-      // (the cardigan keeps its own knit mapping up to the ring: mapped along the arm from part way up the
-      // shoulder, it met the body's mapping in a zigzag, the user's "discontinuous, misaligned" knit, 2026-11-29)
-    }
-    const el=rest(`${side}LowerArm` as Bone);
-    const elbowT=from.distanceTo(el)/len,bones:[number,number]=[boneIndex(`${side}UpperArm` as Bone),boneIndex(`${side}LowerArm` as Bone)];
-    // from just inside the ring: up to it a little narrower, so its top is hidden under the cardigan; at it, the same circle
-    const sleeveTube=tube(body,from,to,bones,elbowT,t=>radius(t)-.004*smooth(cutT,cutT-.03,t),C.sleeveCut-.09,C.cuffFrom+.01,knitMats); // (from further up: under the arm, starting just inside the ring, a slit opened onto the skin)
-    // the sleeve's top bends with the shoulder's skin, as the cardigan does at the ring (on the arm bones alone, it swung
-    // away from the cardigan when the arm was raised); further down, the arm's bones
-    bodyWeights(sleeveTube,body,p=>{const t=p.clone().sub(from).dot(dir)/len;return 1-smooth(cutT+.02,cutT+.14,t);});
-    tube(body,from,to,bones,elbowT,()=>.037,C.cuffFrom,1,cuffMats);
-  }
-  // the cardigan's sleeve past the ring goes
-  {const g=coat.geometry,idx=g.index!,keep:number[]=[];
-   for(let t=0;t<g.groups[0]!.count;t+=3){const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);if(beyond.has(a)&&beyond.has(b)&&beyond.has(c))continue;keep.push(a,b,c);}
-   const n=g.groups.length;g.setIndex(keep);g.clearGroups();for(let k=0;k<n;k++)g.addGroup(0,keep.length,k);}
-  cp.needsUpdate=true;cu.needsUpdate=true;csi.needsUpdate=true;csw.needsUpdate=true;coat.geometry.computeVertexNormals();
-  // the cardigan and the shirt above the waist bend with the body's skin (below, round the hips, they keep the
-  // T-shirt's weights: the body's there follow the thighs, and the hem would walk with the legs)
-  for(const m of [coat,shirt])bodyWeights(m,body,p=>smooth(1.02,1.12,p.y));
-  // where the sleeve lies on the tube it is shaded like the tube (normals straight out from the arm), so the two read as one
-  {const cn=coat.geometry.attributes.normal as THREE.BufferAttribute,n=new THREE.Vector3();
-   for(const [i,w,radial] of drawn){n.fromBufferAttribute(cn,i).lerp(radial,w).normalize();cn.setXYZ(i,n.x,n.y,n.z);}cn.needsUpdate=true;}
-
-  // --- the cardigan's ribbing (as on the no-hat sheet): a ribbed band round the hem, a ribbed placket up
-  // the front and round the V, and two pockets on the front with ribbed tops, raised a little off the knit
-  {
-    const g=coat.geometry,pos=g.attributes.position as THREE.BufferAttribute,nor=g.attributes.normal as THREE.BufferAttribute,idx=g.index!;
-    const inPocket=(x:number,y:number,z:number)=>z>centreZ&&Math.abs(x)>C.pocketX[0]&&Math.abs(x)<C.pocketX[1]&&y>C.pocketY[0]&&y<C.pocketY[1];
-    for(let i=0;i<pos.count;i++)if(inPocket(pos.getX(i),pos.getY(i),pos.getZ(i)))pos.setXYZ(i,pos.getX(i)+nor.getX(i)*.0025,pos.getY(i)+nor.getY(i)*.0025,pos.getZ(i)+nor.getZ(i)*.0025);
-    pos.needsUpdate=true;
-    // Clean band edges (the user, 2026-11-29: "broken edges"): the bands are made of whole triangles, so their edges
-    // went in steps along the knit's triangles. Each edge is a line; a vertex next to it (with a neighbour on the
-    // other side, and nearer the line than that neighbour) is moved onto it, so a row of triangle edges runs along
-    // the line and the band's edge is straight.
-    {
-      const lines:[(x:number,y:number,z:number)=>number|null,(i:number,f:number)=>void][]=[
-        [(x,y,z)=>z>centreZ&&y<C.vTop+.004?(y>C.vBottom?Math.abs(x)-vHalf(y):Math.abs(x))-C.ribPlacket:null,(i,f)=>pos.setX(i,pos.getX(i)-Math.sign(pos.getX(i))*f)], // placket
-        [(_x,y)=>y-(C.hem+C.ribHem),(i,f)=>pos.setY(i,pos.getY(i)-f)],                                                    // hem band
-      ];
-      const nb=new Map<number,Set<number>>();for(let t=0;t<idx.count;t+=3)for(let e=0;e<3;e++){const a=idx.getX(t+e),b=idx.getX(t+(e+1)%3);(nb.get(a)??nb.set(a,new Set()).get(a)!).add(b);(nb.get(b)??nb.set(b,new Set()).get(b)!).add(a);}
-      for(const [fn,move] of lines){
-        const f=new Map<number,number>();for(const i of nb.keys()){const v=fn(pos.getX(i),pos.getY(i),pos.getZ(i));if(v!==null)f.set(i,v);}
-        const snap:[number,number][]=[];
-        for(const [i,fi] of f){for(const j of nb.get(i)!){const fj=f.get(j);if(fj===undefined||Math.sign(fj)===Math.sign(fi)||fi===0)continue;if(Math.abs(fi)<=Math.abs(fj)&&Math.abs(fi)<.008){snap.push([i,fi]);break;}}}
-        for(const [i,fi] of snap)move(i,fi);
-      }
-      pos.needsUpdate=true;
-      // the neck band's lower edge: the line a band's width from the neckline's cut, by the same measure
-      cleanCut(g,p=>{const v=coatNeckF(p);return v===null||Math.abs(p.x)>.13?null:C.neckRib-v;},undefined,false);
-    }
-    const ribbed=(x:number,y:number,z:number)=>{
-      if(y<C.hem+C.ribHem+1e-4)return true;                                              // hem band
-      {const v=coatNeckF(new THREE.Vector3(x,y,z));if(v!==null&&v<C.neckRib+1e-3&&Math.abs(x)<.13)return true;} // round the neck: along the neckline's cut
-      if(z>centreZ){
-        const edge=y>C.vBottom?Math.abs(x)-vHalf(y):Math.abs(x);                          // placket: along the V's edge, then down the front
-        if(edge>-.001&&edge<C.ribPlacket+1e-4&&y<C.vTop+.004)return true;
-        if(Math.abs(x)>C.pocketX[0]&&Math.abs(x)<C.pocketX[1]&&y>C.pocketY[1]-C.ribPocket&&y<C.pocketY[1])return true; // pocket tops
-      }
-      return false;
-    };
-    const count=g.groups[0]!.count,plain:number[]=[],banded:number[]=[];
-    for(let t=0;t<count;t+=3){
-      const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);
-      const x=(pos.getX(a)+pos.getX(b)+pos.getX(c))/3,y=(pos.getY(a)+pos.getY(b)+pos.getY(c))/3,z=(pos.getZ(a)+pos.getZ(b)+pos.getZ(c))/3;
-      // the armhole seam: a narrow band round the ring where the sleeve is set in (the knit turns from the body's
-      // direction to the arm's there; with the band it reads as the seam the sheet draws, not as a misprint)
-      (ribbed(x,y,z)||(seamVert.has(a)&&seamVert.has(b)&&seamVert.has(c))?banded:plain).push(a,b,c);
-    }
-    g.setIndex([...plain,...banded]);g.clearGroups();
-    g.addGroup(0,plain.length,0);g.addGroup(plain.length,banded.length,2);g.addGroup(0,plain.length+banded.length,1);
-    const ribMat=dress(baseMat!,undefined,C.cuff,C.coatShade,rib())[0]!;ribMat.side=THREE.FrontSide;
-    coat.material=[...(coat.material as THREE.Material[]),ribMat];
-  }
-  // The knit's height on the surface, not in space (the user, 2026-11-29: from above the knit on the shoulders looked
-  // broken): mapped by height, it stretched to long wedges across the shoulders' near-flat tops. Now it is the distance
-  // up the cardigan from the hem along its surface (shortest paths over the mesh): the same as the height where the
-  // cardigan hangs straight, and over the shoulders the true length, so the knit keeps its size. Front and back meet
-  // at the top of the shoulder, where a cardigan has its shoulder seam.
-  {
-    const g=coat.geometry,idx=g.index!,pos=g.attributes.position as THREE.BufferAttribute,uv=g.attributes.uv as THREE.BufferAttribute,n=pos.count;
-    // vertices at one place (the T-shirt's own UV seams split them) are joined for the walk
-    const key=(i:number)=>`${Math.round(pos.getX(i)*1e4)},${Math.round(pos.getY(i)*1e4)},${Math.round(pos.getZ(i)*1e4)}`,rep=new Int32Array(n),first=new Map<string,number>();
-    for(let i=0;i<n;i++){const k=key(i);const f=first.get(k);rep[i]=f??i;if(f===undefined)first.set(k,i);}
-    const adj=new Map<number,Map<number,number>>(),pa=new THREE.Vector3(),pb=new THREE.Vector3();
-    for(let t=0;t<idx.count;t+=3)for(let e=0;e<3;e++){const a2=rep[idx.getX(t+e)]!,b2=rep[idx.getX(t+(e+1)%3)]!;if(a2===b2)continue;pa.fromBufferAttribute(pos,a2);pb.fromBufferAttribute(pos,b2);const d=pa.distanceTo(pb);
-      (adj.get(a2)??adj.set(a2,new Map()).get(a2)!).set(b2,d);(adj.get(b2)??adj.set(b2,new Map()).get(b2)!).set(a2,d);}
-    let low=Infinity;for(const i of adj.keys())low=Math.min(low,pos.getY(i));
-    const dist=new Float64Array(n).fill(Infinity),done=new Uint8Array(n),heap:[number,number][]=[];
-    const push=(d:number,i:number)=>{heap.push([d,i]);let c=heap.length-1;while(c){const p2=(c-1)>>1;if(heap[p2]![0]<=heap[c]![0])break;[heap[p2],heap[c]]=[heap[c]!,heap[p2]!];c=p2;}};
-    const pop=()=>{const top=heap[0]!,last=heap.pop()!;if(heap.length){heap[0]=last;let c=0;for(;;){const l=2*c+1,r=l+1;let m=c;if(l<heap.length&&heap[l]![0]<heap[m]![0])m=l;if(r<heap.length&&heap[r]![0]<heap[m]![0])m=r;if(m===c)break;[heap[m],heap[c]]=[heap[c]!,heap[m]!];c=m;}}return top;};
-    for(const i of adj.keys()){const y=pos.getY(i);if(y<low+.004){dist[i]=y-low;push(dist[i]!,i);}}
-    while(heap.length){const [d,i]=pop();if(done[i])continue;done[i]=1;for(const [j,w] of adj.get(i)!){if(d+w<dist[j]!){dist[j]=d+w;push(d+w,j);}}}
-    for(let i=0;i<n;i++){const d=dist[rep[i]!]!;if(Number.isFinite(d))uv.setY(i,(low+d)*7);}
-    uv.needsUpdate=true;
-  }
-  // The knit's wrap-round seam, down the middle of the back: the mapping goes round the body once (u from −4.5 to 4.5),
-  // and a triangle across the seam had its texture squeezed back across the whole width, a smeared stripe. Its
-  // vertices on the one side get twins on the other (u + 9), so the knit runs on across it.
-  {
-    const g=coat.geometry,idx=g.index!,A=g.attributes,uv=A.uv as THREE.BufferAttribute,n=uv.count,period=9;
-    const extra:number[]=[],twin=new Map<number,number>();
-    const arr=Array.from(idx.array as ArrayLike<number>);
-    for(let t=0;t<arr.length;t+=3){
-      const us=[0,1,2].map(e=>uv.getX(arr[t+e]!));if(Math.max(...us)-Math.min(...us)<period/2)continue;
-      for(let e=0;e<3;e++){const i=arr[t+e]!;if(uv.getX(i)>0)continue;let j=twin.get(i);if(j===undefined){j=n+extra.length;extra.push(i);twin.set(i,j);}arr[t+e]=j;}
-    }
-    if(extra.length){
-      for(const [k,a] of Object.entries(A)){const at=a as THREE.BufferAttribute,s2=at.itemSize,src=at.array as ArrayLike<number>,Ctor=(at.array as Float32Array).constructor as Float32ArrayConstructor;
-        const out=new Ctor((n+extra.length)*s2);out.set(src as Float32Array);extra.forEach((i,q)=>{for(let c=0;c<s2;c++)out[(n+q)*s2+c]=src[i*s2+c]!;if(k==='uv')out[(n+q)*s2]=src[i*s2]!+period;});
-        g.setAttribute(k,new THREE.BufferAttribute(out,s2,at.normalized));}
-      const groups=g.groups.map(x=>({...x}));g.setIndex(arr);g.clearGroups();for(const x of groups)g.addGroup(x.start,x.count,x.materialIndex);
-    }
-  }
-  // Its inside, seen at the top of the V and round the neck: its own back faces, a shade darker (without, only the dark
-  // outline hull showed there, as dark flaps at the V's top corners)
-  {
-    const hide=new THREE.MeshBasicMaterial({visible:false}),inMat=dress(baseMat!,undefined,C.coatInsideFace,C.coatShade,knit())[0]!;inMat.side=THREE.BackSide;
-    const inside=new THREE.SkinnedMesh(coat.geometry,[hide,inMat,hide]);inside.frustumCulled=false;inside.bind(coat.skeleton,coat.bindMatrix);coat.parent!.add(inside);
-  }
-
+  // (the upper body's clothes: garments.ts, each made on the body's own skin, layer by layer)
   // --- skirt
   skirt(body,vrm,dress(baseMat!,baseOutline,'#ffffff','#D3C7CD',plaid()));
 
@@ -613,83 +388,4 @@ export function clothes(vrm:VRM){
 
   // the base model's T-shirt and shorts are replaced
   tops.visible=false;bottoms.visible=false;
-  // --- buttons down the front below the V, and the pink ribbon tie at the collar: small rigid pieces
-  // carried by the chest bones, placed on the cardigan's surface
-  const coatPos=coat.geometry.attributes.position as THREE.BufferAttribute;
-  // the front of a surface at height y (centre line, front half only)
-  const frontOf=(pos:THREE.BufferAttribute)=>(y:number)=>{let z=-Infinity;for(let i=0;i<pos.count;i++)if(pos.getZ(i)>centreZ&&Math.abs(pos.getX(i))<.012&&Math.abs(pos.getY(i)-y)<.012)z=Math.max(z,pos.getZ(i));return z;};
-  const frontAt=frontOf(coatPos),shirtFront=frontOf(shirt.geometry.attributes.position as THREE.BufferAttribute);
-  // placed in the body's rest space, carried by a bone; the bone's own rest rotation is undone, so a piece
-  // keeps the orientation it was built in (without this the ribbon's tails stood off the chest)
-  const carry=(bone:Bone,obj:THREE.Object3D,at:THREE.Vector3)=>{const node=vrm.humanoid.getRawBoneNode(bone)!;vrm.scene.updateMatrixWorld(true);
-    const w=body.localToWorld(at.clone());node.add(obj);obj.position.copy(node.worldToLocal(w));
-    obj.quaternion.premultiply(node.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(body.getWorldQuaternion(new THREE.Quaternion())));};
-  const flat=(color:string,shade:string)=>{const m=dress(baseMat!,undefined,color,shade,null)[0]!;m.side=THREE.FrontSide;return m;};
-  const buttonMat=flat('#4C4658','#2a2534');
-  for(const [k,y] of [C.vBottom-.004,C.vBottom-.058,C.vBottom-.112].entries()){
-    const b=new THREE.Mesh(new THREE.SphereGeometry(.0085,14,10),buttonMat);b.scale.z=.45;
-    b.userData.rigid=true;b.userData.snapTo=coat;b.userData.snapGap=.002; // keeps its shape, and sits on the cardigan, when the body's proportions change (shape.ts proportions())
-    carry(k?'spine':'chest',b,new THREE.Vector3(.004,y,frontAt(y)+.002));
-  }
-  const ribbonMat=flat(C.ribbon,C.ribbonShade),bow=new THREE.Group();
-  // the same full-looped bow as in her hair, smaller, and without its own tails (the long ones follow)
-  const knot=ribbonBow(ribbonMat);knot.children.filter(c=>c.position.y<-.003).forEach(c=>knot.remove(c));knot.scale.setScalar(.62);bow.add(knot);
-  const knotY=C.vTop-.03;
-  bow.userData.rigid=true;carry('upperChest',bow,new THREE.Vector3(0,knotY,shirtFront(knotY)+.006));
-  // the tails: one continuous strip each, lying along the shirt from the knot down over the chest
-  for(const side of [-1,1]){
-    const steps=12,pts:THREE.Vector3[]=[];
-    for(let k=0;k<=steps;k++){const t=k/steps,y=knotY-.004-t*.1;pts.push(new THREE.Vector3(side*(.005+t*.014),y,Math.max(shirtFront(y),shirtFront(y+.012),shirtFront(y-.012))+.006));}
-    const origin=pts[0]!.clone(),P:number[]=[],I:number[]=[],w=.0034;
-    pts.forEach((q,k)=>{const d=q.clone().sub(origin);P.push(d.x-w,d.y,d.z,d.x+w,d.y,d.z);if(k)I.push(2*k-2,2*k-1,2*k,2*k-1,2*k+1,2*k);});
-    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setIndex(I);g.computeVertexNormals();
-    const m=ribbonMat.clone() as MToonMaterial;m.side=THREE.DoubleSide;
-    carry('upperChest',new THREE.Mesh(g,m),origin);
-  }
-  // the shirt's collar, all round the neck: a stand, and a fall turned down over the cardigan's neckline,
-  // open at the front and coming to a point on each side of the bow (as on the head turnaround)
-  {
-    const N=72,V=10,P:number[]=[],I:number[]=[],cz=C.neckZ,open=THREE.MathUtils.degToRad(12);
-    const ring=(a:number,rx:number,rz:number,y:number)=>new THREE.Vector3(Math.sin(a)*rx,y,cz+Math.cos(a)*rz);
-    // The two cut edges, measured from the vertices on them: the shirt's (the collar's stand rises from it) and the
-    // cardigan's (the collar's fall ends just inside and above it, so the collar and the cardigan's neckline meet in
-    // one line). Radius and height at each angle about the neck, smoothed round.
-    const NB=72,bin=(a:number)=>Math.floor((((a/(Math.PI*2))%1+1)%1)*NB)%NB;
-    const edgeOf=(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,fallbackR:number,fallbackY:number)=>{
-      const pos=g.attributes.position as THREE.BufferAttribute,acc:[number,number,number][]=Array.from({length:NB},()=>[0,0,0] as [number,number,number]),p=new THREE.Vector3();
-      for(let i=0;i<pos.count;i++){p.fromBufferAttribute(pos,i);const v=f(p);if(v===null||Math.abs(v)>1e-4)continue;const b=bin(Math.atan2(p.x,p.z-cz)),c=acc[b]!;c[0]+=Math.hypot(p.x,p.z-cz);c[1]+=p.y;c[2]+=1;}
-      const has=acc.map(c=>c[2]!>0),raw=acc.map(c=>c[2]?[c[0]!/c[2]!,c[1]!/c[2]!]:[fallbackR,fallbackY]);
-      const get=(a:number,j:0|1)=>{const fpos=((a/(Math.PI*2))%1+1)%1*NB-.5;let s2=0,w=0;for(let d=-3;d<=4;d++){const b=Math.floor(fpos)+d,bb=((b%NB)+NB)%NB;if(!has[bb])continue;const ww=Math.max(0,4-Math.abs(fpos-b));s2+=raw[bb]![j]!*ww;w+=ww;}return w?s2/w:(j?fallbackY:fallbackR);};
-      return {r:(a:number)=>get(a,0),y:(a:number)=>get(a,1)};
-    };
-    // (the shirt's edge is the ellipse at the level: measured, the few vertices on it behind the neck made the collar's
-    // edge a polygon; the stand rises from the designed line itself, as the shirt is cut along it)
-    const ell=(a:number)=>1/Math.hypot(Math.sin(a)/C.shirtNeck[0],Math.cos(a)/C.shirtNeck[1]),base={r:ell,y:(_:number)=>C.shirtNeckY};void edgeOf;
-    const top=C.neckline+.032;
-    for(let i=0;i<=N;i++){
-      const a=open+(Math.PI*2-2*open)*i/N,front=Math.max(0,1-Math.min(a,Math.PI*2-a)/1.0); // 1 at the opening, 0 from about 57° round
-      for(let k=0;k<=V;k++){
-        const v=k/V;let q:THREE.Vector3;
-        // the stand: from the shirt's cut edge (wide) in to the neck and up
-        if(v<.4){const t=v/.4,r0=base.r(a)-.0005,y0=base.y(a);q=ring(a,r0+(.0525-r0)*t,r0+(.0525-r0)*t,y0+(top-y0)*t);} // from the shirt's cut edge exactly
-        // the fall: turned down and out over the cardigan's neckline; at the front it runs into a point
-        // (shorter and closer at the back and sides, its edge lying on the cardigan's neckline: wider and longer, it went into
-        // the cardigan and its edge showed as a jagged white line round the neck, 2026-11-29)
-        else{const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2);
-          // at the front, the points (as on the head turnaround); elsewhere from the stand's top out and down onto the
-          // cardigan's neckline, bowing out a little on the way (a turned-down collar, not a cone)
-          const pt=ring(a,.052+(C.collarOut+.03*front)*e,.053+(C.collarOut-.004+.03*front)*e,C.neckline+.032-(C.collarDrop+.045*front*front)*e);
-          // elsewhere turned down over the stand all round, a fixed width, its edge a little outside and below the
-          // stand's foot (on the shirt; the cardigan's neckline lies further out on the shoulders, and behind)
-          const rE=base.r(a)+C.collarTuck[0],yE=base.y(a)-C.collarTuck[1],rr=.0525+(rE-.0525)*e+.004*Math.sin(Math.PI*t),yy=top+(yE-top)*Math.sin(t*Math.PI/2)**.9,on=ring(a,rr,rr,yy);
-          const w=Math.min(1,front*1.6);q=on.lerp(pt,w*w*(3-2*w));}
-        P.push(q.x,q.y,q.z);
-        if(i&&k)I.push((i-1)*(V+1)+k-1,i*(V+1)+k-1,(i-1)*(V+1)+k,i*(V+1)+k-1,i*(V+1)+k,(i-1)*(V+1)+k);
-      }
-    }
-    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setIndex(I);g.computeVertexNormals();
-    const m=flat(C.shirt,C.shirtShade);m.side=THREE.DoubleSide;
-    const collar=new THREE.Mesh(g,m);carry('upperChest',collar,new THREE.Vector3());
-  }
-  void shirt;
 }

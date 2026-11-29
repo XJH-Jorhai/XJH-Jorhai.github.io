@@ -19,6 +19,7 @@ import {VRMLoaderPlugin, VRMUtils, MToonMaterial, type VRM} from '@pixiv/three-v
 import {proportions,shape,SHAPE,type Body} from './shape';
 import {face,FACE,faceImages} from './face';
 import {clothes} from './clothes';
+import {garments} from './garments';
 import {headwear, type Headwear} from './headwear';
 import {MOTIONS,BONES,stand,type Pose} from './motions';
 
@@ -97,7 +98,7 @@ faceImages.then(images=>loader.parse(bytes.buffer,'./',gltf=>{
   vrm=gltf.userData.vrm as VRM;
   VRMUtils.removeUnnecessaryVertices(gltf.scene);VRMUtils.combineSkeletons(gltf.scene);
   vrm.scene.traverse(o=>{o.frustumCulled=false;});
-  scene.add(vrm.scene);shape(vrm);face(vrm,FACE,images);clothes(vrm);
+  scene.add(vrm.scene);shape(vrm);face(vrm,FACE,images);clothes(vrm);garments(vrm);
   let hairMat:MToonMaterial|null=null;vrm.scene.traverse(o=>{const m=(o as THREE.Mesh).material;for(const x of Array.isArray(m)?m:[m])if(x instanceof MToonMaterial&&x.name.startsWith('Hair_')&&!hairMat)hairMat=x;});
   wear=headwear(vrm,hairMat!);proportions(vrm);pose(vrm);teisu(vrm,true);
   if(vrm.lookAt)vrm.lookAt.target=gaze;

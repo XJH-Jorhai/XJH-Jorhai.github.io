@@ -64,13 +64,15 @@ export const CLOTHES = {
   /** Everything of the T-shirt within this distance of the arm's axis, beyond the seam, is sleeve (m). */
   armhole: .088,
   /** The shirt collar's fall: how far out (m) and down (m) it turns over at the back and sides (more at the front points). */
-  collarOut: .026, collarDrop: .026,
-  /** Round the back and sides the collar's edge lies this far outside (m) and below (m) the cardigan's neckline. */
-  collarOver: [.006,.008] as [number,number],
-  /** …but no further down than this from the stand's top (m): from behind it is a band round the neck, not a sailor collar. */
-  collarMaxDrop: .036,
-  /** The shirt's top round the back and sides goes from this far below the neckline (m): it is under the collar. */
-  shirtTopCut: .006,
+  collarOut: .024, collarDrop: .026,
+  /** The collar's fall: its edge this far outside (m) and below (m) the foot of its stand. */
+  collarTuck: [.016,.004] as [number,number],
+  /** The necklines, cut round the neck on ellipses (radius across, front to back; m): the cardigan's, out on the shoulders
+   *  round the collar; the shirt's, where the collar's stand rises from it. */
+  /** The neck's centre (z, m; measured off the body at 1.32 m), and the necklines round it: ellipses (across, front to
+   *  back; m) and the height of the level part behind the neck (m). The cardigan's lies out on the shoulders, round the
+   *  collar; the shirt's close in, where the collar's stand rises from it. */
+  neckZ: -.027, /** In front, the cardigan's level neckline reaches this far from the neck's centre (m). */ frontR: .102, /** The neck band's width, in the neckline cut's measure (10 per m, so about 2 cm). */ neckRib: .2, coatNeck: [.095,.07] as [number,number], coatNeckY: 1.3, shirtNeck: [.06,.052] as [number,number], shirtNeckY: 1.298,
   /** The T-shirt's neckline is cut here (m); the collar covers from here up. */
   neckline: 1.306,
 };
@@ -139,6 +141,31 @@ export function grow(src:THREE.SkinnedMesh,g:THREE.BufferGeometry,keep:(i:number
   geo.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(SI,4));geo.setAttribute('skinWeight',new THREE.Float32BufferAttribute(SW,4));
   geo.setIndex(out);mats.forEach((_,k)=>geo.addGroup(0,out.length,k));
   return attach(src,geo,mats);
+}
+/**
+ * Cuts a garment cleanly along a line on it (f = 0; f < 0 is cut away): every vertex next to the line, nearer it than
+ * its neighbour across, is moved onto it (`onto`), and the triangles with a vertex on the far side go. The edge is then
+ * a row of triangle edges along the line: smooth, where cutting whole triangles left a staircase. Vertices at one place
+ * (split at UV seams) move together, so no crack opens. f returns null where the cut does not apply.
+ */
+function cleanCut(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,onto?:(p:THREE.Vector3)=>void,remove=true){
+  const pos=g.attributes.position as THREE.BufferAttribute,idx=g.index!,n=pos.count,p=new THREE.Vector3();
+  const key=(i:number)=>`${Math.round(pos.getX(i)*1e4)},${Math.round(pos.getY(i)*1e4)},${Math.round(pos.getZ(i)*1e4)}`,rep=new Int32Array(n),first=new Map<string,number>(),members=new Map<number,number[]>();
+  for(let i=0;i<n;i++){const k=key(i),r=first.get(k)??i;if(r===i)first.set(k,i);rep[i]=r;(members.get(r)??members.set(r,[]).get(r)!).push(i);}
+  const fv=new Map<number,number>();for(const r of members.keys()){const v=f(p.fromBufferAttribute(pos,r));if(v!==null)fv.set(r,v);}
+  const nb=new Map<number,Set<number>>();for(let t=0;t<idx.count;t+=3)for(let e=0;e<3;e++){const a=rep[idx.getX(t+e)]!,b=rep[idx.getX(t+(e+1)%3)]!;if(a===b)continue;(nb.get(a)??nb.set(a,new Set()).get(a)!).add(b);(nb.get(b)??nb.set(b,new Set()).get(b)!).add(a);}
+  // each moves to where the line crosses its edge to that neighbour (so it stays on the surface), the nearest crossing
+  const snap:[number,THREE.Vector3][]=[],q=new THREE.Vector3();
+  for(const [r,fr] of fv){let best:THREE.Vector3|null=null,bd=Infinity;
+    for(const j of nb.get(r)??[]){const fj=fv.get(j);if(fj===undefined||Math.sign(fj)===Math.sign(fr)||fr===0||Math.abs(fr)>Math.abs(fj))continue;
+      p.fromBufferAttribute(pos,r);q.fromBufferAttribute(pos,j);const at=p.clone().lerp(q,fr/(fr-fj)),d=at.distanceTo(p);if(d<bd){bd=d;best=at;}}
+    if(best){onto?.(best);snap.push([r,best]);}}
+  for(const [r,at] of snap){for(const i of members.get(r)!)pos.setXYZ(i,at.x,at.y,at.z);fv.set(r,0);}
+  pos.needsUpdate=true;
+  if(!remove)return; // (only lines a row of triangle edges up along the line: a band's edge)
+  const away=(i:number)=>(fv.get(rep[i]!)??1)< -1e-6,keep:number[]=[];
+  for(let t=0;t<idx.count;t+=3){const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);if(away(a)||away(b)||away(c))continue;keep.push(a,b,c);}
+  const groups=g.groups.length||1;g.setIndex(keep);g.clearGroups();for(let k=0;k<groups;k++)g.addGroup(0,keep.length,k);
 }
 function attach(src:THREE.SkinnedMesh,geo:THREE.BufferGeometry,mats:THREE.Material[]){
   const mesh=new THREE.SkinnedMesh(geo,mats);mesh.frustumCulled=false;mesh.bind(src.skeleton,src.bindMatrix);src.parent!.add(mesh);return mesh;
@@ -260,12 +287,13 @@ export function clothes(vrm:VRM){
   // (below) closes the neck instead; cut into a V, the band folded into dark flaps
   const neckBand=(_:number,p:THREE.Vector3)=>p.y>C.neckline&&Math.hypot(p.x/.075,(p.z+.022)/.07)<1; // only round the neck, not the shoulders
   // the shirt: a hair inside the T-shirt, tucked into the skirt
-  const shirt=grow(tops,tee,(i,p)=>p.y>C.waist-.01&&offArm(i,p),()=>-.004,p=>[p.x,p.y],dress(baseMat!,undefined,C.shirt,C.shirtShade,null),undefined,neckBand);
+  const shirt=grow(tops,tee,(i,p)=>p.y>C.waist-.01&&offArm(i,p),()=>-.004,p=>[p.x,p.y],dress(baseMat!,undefined,C.shirt,C.shirtShade,null)); // (its neck: cut cleanly below)
   const inV=(p:THREE.Vector3)=>p.z>centreZ&&p.y>C.vBottom&&Math.abs(p.x)<C.vWidth*(p.y-C.vBottom)/(C.vTop-C.vBottom);
   const vHalf=(y:number)=>C.vWidth*(y-C.vBottom)/(C.vTop-C.vBottom);
   const coatMats=dress(baseMat!,baseOutline,C.coat,C.coatShade,knit());coatMats[0]!.side=THREE.FrontSide; // its inside never shows through the V
   // its outline is a darker lavender, not the site's navy: seen through the V it is the inside of the knit
   coatMats[1]!.userData.outline=C.coatInside;
+  let coatNeckF:(p:THREE.Vector3)=>number|null=()=>null,shirtNeckF:(p:THREE.Vector3)=>number|null=()=>null;
   const coat=grow(tops,tee,(_,p)=>!inV(p),(_,p)=>.009+(p.y<1.0?.006*Math.min(1,(1-p.y)/.13):0),
     p=>[Math.atan2(p.x,p.z-centreZ)/(Math.PI*2)*9,p.y*7],coatMats,
     // the V's edges are straight: a vertex inside the opening goes to the edge on its side
@@ -273,6 +301,31 @@ export function clothes(vrm:VRM){
   // the hem: from the T-shirt's down to the sheet's (only the part below 0.95 m is stretched)
   {const cp=coat.geometry.attributes.position as THREE.BufferAttribute;let low=Infinity;for(let i=0;i<cp.count;i++)low=Math.min(low,cp.getY(i));
    for(let i=0;i<cp.count;i++){const y=cp.getY(i);if(y<.95)cp.setY(i,.95-(.95-y)*(.95-C.hem)/(.95-low));}cp.needsUpdate=true;}
+  // Clean necklines (the user, 2026-11-29: the neck was in fragments, and a larger collar only covered them): the T-shirt's
+  // crew neck, cut out triangle by triangle, left both the cardigan's and the shirt's tops as staircases. Each is cut
+  // along a smooth line round the neck instead: the cardigan's further out (its neckline lies on the shoulders, round
+  // the collar), the shirt's close in, where the collar's stand rises from it.
+  // Both are designed round her neck, not taken from the T-shirt (whose neck is a few coarse triangles): an upright
+  // ellipse round the neck's centre (measured off the body: z −0.027 m), and, where a garment stands up close behind
+  // the neck (an upright surface runs along an upright cut, not across it), a level line at the back of the neck. Kept:
+  // outside the ellipse, or below the level line.
+  // In front the cardigan's neckline is level with the top of the V (the V's corners and the shoulders' fronts meet
+  // in one line there; skipped, the old ragged top stood at the V's corners as flaps): there the ellipse gives way to
+  // the level line.
+  {const cz=C.neckZ,ang=(p:THREE.Vector3)=>{const a=Math.atan2(p.x,p.z-cz);return a<0?a+Math.PI*2:a;};
+   const sm=(a:number,b:number,x:number)=>{const k=Math.min(1,Math.max(0,(x-a)/(b-a)));return k*k*(3-2*k);};
+   const back=(a:number)=>sm(.25,.75,-Math.cos(a)),front=(a:number)=>sm(Math.cos(THREE.MathUtils.degToRad(60)),Math.cos(THREE.MathUtils.degToRad(30)),Math.cos(a));
+   // two cuts, blended by angle: round the neck (outside the ellipse, or below the level line behind), and in front
+   // (beyond frontR of the neck's centre, or below the V's top); f < 0 is cut away
+   const cut=(rx:number,rz:number,yBack:number,ySide:number,yFront:number|null)=>(p:THREE.Vector3)=>{const a=ang(p),h=ySide+(yBack-ySide)*back(a),r=Math.hypot(p.x,p.z-cz);
+     const round=Math.max(Math.hypot(p.x/rx,(p.z-cz)/rz)-1,10*(h-p.y));if(yFront===null)return round;
+     const fr=front(a),ahead=Math.max(10*(r-C.frontR),10*(yFront-p.y));return round*(1-fr)+ahead*fr;};
+   const fc=cut(C.coatNeck[0],C.coatNeck[1],C.coatNeckY,1.22,C.vTop+.002);
+   coatNeckF=p=>p.y<1.2?null:fc(p);
+   cleanCut(coat.geometry,coatNeckF);
+   const fs=cut(C.shirtNeck[0],C.shirtNeck[1],C.shirtNeckY,C.shirtNeckY,null);
+   shirtNeckF=p=>p.y<1.2?null:fs(p);
+   cleanCut(shirt.geometry,shirtNeckF);shirt.geometry.computeVertexNormals();}
 
   // --- sleeves. The cardigan's own sleeve (the T-shirt's) is cut off just past the shoulder, in a clean ring (the
   // user, 2026-11-29: the sleeve was in two parts, the T-shirt sleeve's ragged hem lying over the tube half way down
@@ -332,12 +385,6 @@ export function clothes(vrm:VRM){
     const inPocket=(x:number,y:number,z:number)=>z>centreZ&&Math.abs(x)>C.pocketX[0]&&Math.abs(x)<C.pocketX[1]&&y>C.pocketY[0]&&y<C.pocketY[1];
     for(let i=0;i<pos.count;i++)if(inPocket(pos.getX(i),pos.getY(i),pos.getZ(i)))pos.setXYZ(i,pos.getX(i)+nor.getX(i)*.0025,pos.getY(i)+nor.getY(i)*.0025,pos.getZ(i)+nor.getZ(i)*.0025);
     pos.needsUpdate=true;
-    // the neck's edge: the cardigan's highest point at each angle round the neck (the band runs on round it, behind the
-    // neck, as on the sheet's back view; it stopped at the top of the V)
-    const NB=48,neckTop=new Float32Array(NB).fill(-9),bin=(x:number,z:number)=>Math.min(NB-1,Math.floor((Math.atan2(x,z-centreZ)/(Math.PI*2)+.5)*NB));
-    for(let i=0;i<pos.count;i++){const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);if(Math.abs(x)<.11&&y>1.2){const k=bin(x,z);neckTop[k]=Math.max(neckTop[k]!,y);}}
-    // its top, between the bins, interpolated (stepped, the band's lower edge was a staircase)
-    const neckAt=(x:number,z:number)=>{const f=(Math.atan2(x,z-centreZ)/(Math.PI*2)+.5)*NB-.5,k=Math.floor(f),w=f-k,a=neckTop[((k%NB)+NB)%NB]!,b=neckTop[(((k+1)%NB)+NB)%NB]!;return a<-1?b:b<-1?a:a+(b-a)*w;};
     // Clean band edges (the user, 2026-11-29: "broken edges"): the bands are made of whole triangles, so their edges
     // went in steps along the knit's triangles. Each edge is a line; a vertex next to it (with a neighbour on the
     // other side, and nearer the line than that neighbour) is moved onto it, so a row of triangle edges runs along
@@ -346,7 +393,6 @@ export function clothes(vrm:VRM){
       const lines:[(x:number,y:number,z:number)=>number|null,(i:number,f:number)=>void][]=[
         [(x,y,z)=>z>centreZ&&y<C.vTop+.004?(y>C.vBottom?Math.abs(x)-vHalf(y):Math.abs(x))-C.ribPlacket:null,(i,f)=>pos.setX(i,pos.getX(i)-Math.sign(pos.getX(i))*f)], // placket
         [(_x,y)=>y-(C.hem+C.ribHem),(i,f)=>pos.setY(i,pos.getY(i)-f)],                                                    // hem band
-        [(x,y,z)=>Math.abs(x)<.105&&y>1.2&&(z<centreZ||y>C.vTop-.01)?y-(neckAt(x,z)-C.ribPlacket):null,(i,f)=>pos.setY(i,pos.getY(i)-f)], // neck
       ];
       const nb=new Map<number,Set<number>>();for(let t=0;t<idx.count;t+=3)for(let e=0;e<3;e++){const a=idx.getX(t+e),b=idx.getX(t+(e+1)%3);(nb.get(a)??nb.set(a,new Set()).get(a)!).add(b);(nb.get(b)??nb.set(b,new Set()).get(b)!).add(a);}
       for(const [fn,move] of lines){
@@ -356,10 +402,12 @@ export function clothes(vrm:VRM){
         for(const [i,fi] of snap)move(i,fi);
       }
       pos.needsUpdate=true;
+      // the neck band's lower edge: the line a band's width from the neckline's cut, by the same measure
+      cleanCut(g,p=>{const v=coatNeckF(p);return v===null||Math.abs(p.x)>.13?null:C.neckRib-v;},undefined,false);
     }
     const ribbed=(x:number,y:number,z:number)=>{
       if(y<C.hem+C.ribHem+1e-4)return true;                                              // hem band
-      if(Math.abs(x)<.105&&y>1.2&&y>neckAt(x,z)-C.ribPlacket-1e-4&&(z<centreZ||y>C.vTop-.01))return true; // round the neck
+      {const v=coatNeckF(new THREE.Vector3(x,y,z));if(v!==null&&v<C.neckRib+1e-3&&Math.abs(x)<.13)return true;} // round the neck: along the neckline's cut
       if(z>centreZ){
         const edge=y>C.vBottom?Math.abs(x)-vHalf(y):Math.abs(x);                          // placket: along the V's edge, then down the front
         if(edge>-.001&&edge<C.ribPlacket+1e-4&&y<C.vTop+.004)return true;
@@ -519,52 +567,32 @@ export function clothes(vrm:VRM){
     const m=ribbonMat.clone() as MToonMaterial;m.side=THREE.DoubleSide;
     carry('upperChest',new THREE.Mesh(g,m),origin);
   }
-  // the shirt's own top round the back and sides (the T-shirt's neckline, cut in steps) is under the cardigan and the
-  // collar's stand: it goes (between them it showed as a jagged white edge, 2026-11-29); in front, in the V, it stays
-  {const sg=shirt.geometry,sp=sg.attributes.position as THREE.BufferAttribute,ix=sg.index!,keep:number[]=[];
-   const hidden=(i:number)=>sp.getY(i)>C.neckline-C.shirtTopCut&&!(sp.getZ(i)>.0&&Math.abs(sp.getX(i))<.07);
-   for(let t=0;t<ix.count;t+=3){const a=ix.getX(t),b=ix.getX(t+1),c=ix.getX(t+2);if(hidden(a)&&hidden(b)&&hidden(c))continue;keep.push(a,b,c);}
-   const n=sg.groups.length||1;sg.setIndex(keep);sg.clearGroups();for(let k=0;k<n;k++)sg.addGroup(0,keep.length,k);}
   // the shirt's collar, all round the neck: a stand, and a fall turned down over the cardigan's neckline,
   // open at the front and coming to a point on each side of the bow (as on the head turnaround)
   {
-    const N=72,V=10,P:number[]=[],I:number[]=[],cz=-.022,open=THREE.MathUtils.degToRad(12);
+    const N=72,V=10,P:number[]=[],I:number[]=[],cz=C.neckZ,open=THREE.MathUtils.degToRad(12);
     const ring=(a:number,rx:number,rz:number,y:number)=>new THREE.Vector3(Math.sin(a)*rx,y,cz+Math.cos(a)*rz);
-    // The cardigan's neckline, measured round the neck (its top edge: height and radius at each angle, smoothed): the
-    // collar's edge lands on it all round, a little outside and below it, so the seam between them is covered (the
-    // user, 2026-11-29: from above, skin showed between the collar and the cardigan, and the shirt's ragged top)
-    const NB=72,edgeY=new Float32Array(NB).fill(-9),edgeR=new Float32Array(NB);
-    {const cpos=coat.geometry.attributes.position as THREE.BufferAttribute;
-     for(let i=0;i<cpos.count;i++){const x=cpos.getX(i),y=cpos.getY(i),z=cpos.getZ(i);if(Math.abs(x)>.13||y<1.2)continue;
-       let a=Math.atan2(x,z-cz);if(a<0)a+=Math.PI*2;const k=Math.floor(a/(Math.PI*2)*NB)%NB;if(y>edgeY[k]!){edgeY[k]=y;edgeR[k]=Math.hypot(x,z-cz);}}}
-    const sm=(arr:Float32Array,k:number)=>{let s2=0,w=0;for(let d=-3;d<=3;d++){const j=((k+d)%NB+NB)%NB;if(edgeY[j]!<-1)continue;const ww=4-Math.abs(d);s2+=arr[j]!*ww;w+=ww;}return w?s2/w:0;};
-    // and how far out the cardigan reaches at each angle and height (the collar stays outside it everywhere: from
-    // behind, the cardigan bulging out under its own neckline came through the collar in patches)
-    const near:[number,number][][]=Array.from({length:NB},()=>[]);
-    {const cpos=coat.geometry.attributes.position as THREE.BufferAttribute;
-     for(let i=0;i<cpos.count;i++){const x=cpos.getX(i),y=cpos.getY(i),z=cpos.getZ(i);if(y<1.25||Math.abs(x)>.16)continue;
-       let a=Math.atan2(x,z-cz);if(a<0)a+=Math.PI*2;const k=Math.floor(a/(Math.PI*2)*NB)%NB;for(const dk of [-1,0,1])near[((k+dk)%NB+NB)%NB]!.push([y,Math.hypot(x,z-cz)]);}}
-    // the cardigan's furthest reach at an angle and height, among its points no further out than `upTo` (the shoulders,
-    // further out at the same height, are not what the collar lies on)
-    const reachAt=(a:number,y:number,upTo:number)=>{const k=Math.floor(((a/(Math.PI*2))*NB%NB+NB)%NB);let r=0;for(const [py,pr] of near[k]!)if(Math.abs(py-y)<.008&&pr<upTo&&pr>r)r=pr;return r;};
-    const edgeAt=(a:number)=>{const f=((a/(Math.PI*2))*NB%NB+NB)%NB,k=Math.floor(f),t=f-k,k2=(k+1)%NB;return {y:sm(edgeY,k)*(1-t)+sm(edgeY,k2)*t,r:sm(edgeR,k)*(1-t)+sm(edgeR,k2)*t};};
-    // how much further out the fall must lie to clear the cardigan, per place, then smoothed round the collar (taken
-    // vertex by vertex it came out as a ruffle): the largest need nearby, then averaged
-    const need=new Float32Array((N+1)*(V+1));
-    for(let i=0;i<=N;i++){const a=open+(Math.PI*2-2*open)*i/N,ed=edgeAt(a),r1=ed.r+C.collarOver[0],y1=Math.max(ed.y-C.collarOver[1],C.neckline+.032-C.collarMaxDrop);
-      for(let k=0;k<=V;k++){const v=k/V;if(v<.4)continue;const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2),y0=C.neckline+.032,r0=.0525;
-        const yy=y0+(y1-y0)*Math.sin(t*Math.PI/2)**.8,r2=r0+(r1-r0)*e+.006*Math.sin(Math.PI*t);
-        need[i*(V+1)+k]=t>.15?Math.min(.012,Math.max(0,reachAt(a,yy,r2+.012)+C.collarOver[0]*.8-r2)):0;}}
-    const smoothNeed=(src:Float32Array,op:'max'|'avg',w:number)=>{const out=new Float32Array(src.length);
-      for(let i=0;i<=N;i++)for(let k=0;k<=V;k++){let m=0,s2=0,c=0;for(let d=-w;d<=w;d++)for(let dk=-1;dk<=1;dk++){const ii=i+d,kk=k+dk;if(ii<0||ii>N||kk<0||kk>V)continue;const x=src[ii*(V+1)+kk]!;m=Math.max(m,x);s2+=x;c++;}
-        out[i*(V+1)+k]=op==='max'?m:s2/c;}return out;};
-    const needS=smoothNeed(smoothNeed(smoothNeed(need,'max',3),'avg',4),'avg',4);
+    // The two cut edges, measured from the vertices on them: the shirt's (the collar's stand rises from it) and the
+    // cardigan's (the collar's fall ends just inside and above it, so the collar and the cardigan's neckline meet in
+    // one line). Radius and height at each angle about the neck, smoothed round.
+    const NB=72,bin=(a:number)=>Math.floor((((a/(Math.PI*2))%1+1)%1)*NB)%NB;
+    const edgeOf=(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,fallbackR:number,fallbackY:number)=>{
+      const pos=g.attributes.position as THREE.BufferAttribute,acc:[number,number,number][]=Array.from({length:NB},()=>[0,0,0] as [number,number,number]),p=new THREE.Vector3();
+      for(let i=0;i<pos.count;i++){p.fromBufferAttribute(pos,i);const v=f(p);if(v===null||Math.abs(v)>1e-4)continue;const b=bin(Math.atan2(p.x,p.z-cz)),c=acc[b]!;c[0]+=Math.hypot(p.x,p.z-cz);c[1]+=p.y;c[2]+=1;}
+      const has=acc.map(c=>c[2]!>0),raw=acc.map(c=>c[2]?[c[0]!/c[2]!,c[1]!/c[2]!]:[fallbackR,fallbackY]);
+      const get=(a:number,j:0|1)=>{const fpos=((a/(Math.PI*2))%1+1)%1*NB-.5;let s2=0,w=0;for(let d=-3;d<=4;d++){const b=Math.floor(fpos)+d,bb=((b%NB)+NB)%NB;if(!has[bb])continue;const ww=Math.max(0,4-Math.abs(fpos-b));s2+=raw[bb]![j]!*ww;w+=ww;}return w?s2/w:(j?fallbackY:fallbackR);};
+      return {r:(a:number)=>get(a,0),y:(a:number)=>get(a,1)};
+    };
+    // (the shirt's edge is the ellipse at the level: measured, the few vertices on it behind the neck made the collar's
+    // edge a polygon; the stand rises from the designed line itself, as the shirt is cut along it)
+    const ell=(a:number)=>1/Math.hypot(Math.sin(a)/C.shirtNeck[0],Math.cos(a)/C.shirtNeck[1]),base={r:ell,y:(_:number)=>C.shirtNeckY};void edgeOf;
+    const top=C.neckline+.032;
     for(let i=0;i<=N;i++){
       const a=open+(Math.PI*2-2*open)*i/N,front=Math.max(0,1-Math.min(a,Math.PI*2-a)/1.0); // 1 at the opening, 0 from about 57° round
       for(let k=0;k<=V;k++){
         const v=k/V;let q:THREE.Vector3;
         // the stand: from the shirt's cut edge (wide) in to the neck and up
-        if(v<.4){const t=v/.4;q=ring(a,.068-.016*t,.06-.007*t,C.neckline-.004+.036*t);}
+        if(v<.4){const t=v/.4,r0=base.r(a)-.0005,y0=base.y(a);q=ring(a,r0+(.0525-r0)*t,r0+(.0525-r0)*t,y0+(top-y0)*t);} // from the shirt's cut edge exactly
         // the fall: turned down and out over the cardigan's neckline; at the front it runs into a point
         // (shorter and closer at the back and sides, its edge lying on the cardigan's neckline: wider and longer, it went into
         // the cardigan and its edge showed as a jagged white line round the neck, 2026-11-29)
@@ -572,8 +600,9 @@ export function clothes(vrm:VRM){
           // at the front, the points (as on the head turnaround); elsewhere from the stand's top out and down onto the
           // cardigan's neckline, bowing out a little on the way (a turned-down collar, not a cone)
           const pt=ring(a,.052+(C.collarOut+.03*front)*e,.053+(C.collarOut-.004+.03*front)*e,C.neckline+.032-(C.collarDrop+.045*front*front)*e);
-          const ed=edgeAt(a),r0=.0525,y0=C.neckline+.032,r1=ed.r+C.collarOver[0],y1=Math.max(ed.y-C.collarOver[1],y0-C.collarMaxDrop);
-          const yy=y0+(y1-y0)*Math.sin(t*Math.PI/2)**.8,r2=r0+(r1-r0)*e+.006*Math.sin(Math.PI*t),rr=r2+needS[i*(V+1)+k]!,on=ring(a,rr,rr,yy);
+          // elsewhere turned down over the stand all round, a fixed width, its edge a little outside and below the
+          // stand's foot (on the shirt; the cardigan's neckline lies further out on the shoulders, and behind)
+          const rE=base.r(a)+C.collarTuck[0],yE=base.y(a)-C.collarTuck[1],rr=.0525+(rE-.0525)*e+.004*Math.sin(Math.PI*t),yy=top+(yE-top)*Math.sin(t*Math.PI/2)**.9,on=ring(a,rr,rr,yy);
           const w=Math.min(1,front*1.6);q=on.lerp(pt,w*w*(3-2*w));}
         P.push(q.x,q.y,q.z);
         if(i&&k)I.push((i-1)*(V+1)+k-1,i*(V+1)+k-1,(i-1)*(V+1)+k,i*(V+1)+k-1,i*(V+1)+k,(i-1)*(V+1)+k);

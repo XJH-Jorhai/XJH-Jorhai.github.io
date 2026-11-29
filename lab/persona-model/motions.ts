@@ -63,7 +63,8 @@ export const MOTIONS:Motion[]=[
     leftUpperArm:[-.25*k,0,-1.25+sl],rightUpperArm:[-.25*k,0,1.25-sl]};}},
   // one knee raised, then the other
   {id:'knee',label:'抬腿',at:(t,sl)=>{const k=Math.max(0,S(t*1.6)),j=Math.max(0,-S(t*1.6));return {...stand(sl,t,false),
-    // (the thigh up to about 60°: higher, it lifts the short skirt right off)
-    leftUpperLeg:[-1.05*k,0,0],leftLowerLeg:[1.4*k,0,0],rightUpperLeg:[-1.05*j,0,0],rightLowerLeg:[1.4*j,0,0],
+    // (the thigh up to about 50°: there the skirt's spring chains lie over it; higher, it parts two chains and comes
+    // through between them, as the chains are not tied to each other)
+    leftUpperLeg:[-.85*k,0,0],leftLowerLeg:[1.25*k,0,0],rightUpperLeg:[-.85*j,0,0],rightLowerLeg:[1.25*j,0,0],
     leftUpperArm:[0,0,-.9],rightUpperArm:[0,0,.9],spine:[-.05*(k+j),0,0]};}},
 ];

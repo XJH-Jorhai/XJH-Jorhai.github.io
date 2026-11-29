@@ -14,7 +14,7 @@
  * height C, see shape.ts) were converted with C = 1.352 and the shins' 0.875.
  */
 import * as THREE from 'three';
-import {MToonMaterial, type VRM} from '@pixiv/three-vrm';
+import {MToonMaterial, VRMSpringBoneCollider, VRMSpringBoneColliderShapeCapsule, VRMSpringBoneJoint, type VRMSpringBoneColliderGroup, type VRM} from '@pixiv/three-vrm';
 import {bow as ribbonBow} from './headwear';
 
 export const CLOTHES = {
@@ -45,8 +45,6 @@ export const CLOTHES = {
   /** V opening: from the collar down to here (sheet: 0.778 C), and its half-width at the collar. */
   vBottom: 1.06, vTop: 1.3, vWidth: .066,
   /** Skirt: waist and hem heights (hem 0.50 C on the sheet), pleat count and depth. */
-  /** The skirt's front follows the thighs this much more than its sides and back (0….45). */
-  skirtFrontLeg: .38,
   waist: .985, skirtHem: .708, pleats: 30, pleatDepth: .1,
   /** Sock tops above the soles, measured as 0.44 of the knee's height. */
   sockTop: .226,
@@ -231,35 +229,75 @@ function subdivide(g:THREE.BufferGeometry){
   geo.setIndex(out);return geo;
 }
 
-/** The pleated skirt: rings from the waist to the hem, knife pleats deepening towards the hem. */
+/**
+ * The pleated skirt: rings from the waist to the hem, knife pleats deepening towards the hem. A garment of its own with
+ * its own bones (the user, 2026-11-29: skinned to the hips and the thighs, a knee raised went through it): `SKIRT.chains`
+ * chains of bones hang from the waist round her, each in `SKIRT.joints` segments down to the hem, and swing as spring
+ * bones (as the hair does: gravity, inertia, drag), kept off her thighs by capsule colliders on them. Each vertex moves
+ * with the two chains beside it and the two joints above and below it.
+ */
+// (24 chains, about 5 cm apart at the hem, each joint as wide as half that gap: with 16 and small radii a raised thigh
+// slipped between two chains)
+export const SKIRT = {chains:24, joints:3,
+  /** Per segment from the waist down: how stiffly it keeps its shape, and its radius for collisions (m). */
+  stiffness:[3.2,1.8,1.2], hitRadius:[.015,.026,.03], gravity:.35, drag:.5,
+  /** The thighs' colliders: radius (m), and how far down the thigh they reach (share of its length). */
+  thigh:.08, thighLength:1,
+};
 function skirt(body:THREE.SkinnedMesh,vrm:VRM,mats:THREE.Material[]){
-  const skel=body.skeleton,bi=(n:Bone)=>skel.bones.indexOf(vrm.humanoid.getRawBoneNode(n) as THREE.Bone);
-  const hips=bi('hips'),L=bi('leftUpperLeg'),R=bi('rightUpperLeg');
-  const seg=C.pleats*6,rings=14,P:number[]=[],U:number[]=[],SI:number[]=[],SW:number[]=[],I:number[]=[];
+  const S=SKIRT,K=S.chains,J=S.joints;
+  const seg=C.pleats*6,rings=18,P:number[]=[],U:number[]=[],SI:number[]=[],SW:number[]=[],I:number[]=[];
   // radii (x, z) and centre z at the waist, the hips and the hem, from the body's cross-sections
   const prof=(t:number)=>{
     const lerp=(a:number,b:number,k:number)=>a+(b-a)*k;
     if(t<.45){const k=t/.45;return {rx:lerp(.122,.168,k),rz:lerp(.1,.112,k),cz:lerp(.02,0,k)};}
     const k=(t-.45)/.55;return {rx:lerp(.168,.215,k),rz:lerp(.112,.16,k),cz:0};
   };
+  const yAt=(t:number)=>C.waist+(C.skirtHem-C.waist)*t,at=(a:number,t:number)=>{const {rx,rz,cz}=prof(t);return new THREE.Vector3(Math.sin(a)*rx,yAt(t),cz+Math.cos(a)*rz);};
+  // the bones: chain k at angle 2πk/K, joint j at t = j/J (0 at the waist, its pivot), its tip at the hem
+  vrm.scene.updateMatrixWorld(true);
+  const hips=vrm.humanoid.getRawBoneNode('hips')!,chains:THREE.Bone[][]=[];
+  for(let k=0;k<K;k++){
+    const a=k/K*Math.PI*2,chain:THREE.Bone[]=[];let parent:THREE.Object3D=hips;
+    for(let j=0;j<=J;j++){
+      const bone=new THREE.Bone();bone.name=`skirt_${k}_${j}`;const w=body.localToWorld(at(a,j/J));
+      parent.add(bone);bone.position.copy(parent.worldToLocal(w.clone()));
+      bone.quaternion.copy(parent.getWorldQuaternion(new THREE.Quaternion()).invert()); // no rotation of its own in the world
+      bone.updateMatrixWorld(true);chain.push(bone);parent=bone;
+    }
+    chains.push(chain);
+  }
+  const bones=chains.flat(),index=(k:number,j:number)=>((k%K)+K)%K*(J+1)+j;
   for(let r=0;r<=rings;r++){
-    const t=r/rings,y=C.waist+(C.skirtHem-C.waist)*t,{rx,rz,cz}=prof(t),depth=C.pleatDepth*Math.min(1,t*1.6);
-    for(let s=0;s<=seg;s++){
-      const a=s/seg*Math.PI*2,saw=((s/seg*C.pleats)%1),bump=1+depth*(saw-.5)*.5;
-      const x=Math.sin(a)*rx*bump,z=cz+Math.cos(a)*rz*bump;
-      P.push(x,y,z);U.push(s/seg*C.plaidRound,t*C.plaidDown);
-      // the top follows the hips; lower down the thighs pull their side
-      // (more at the front: a knee raised in front lifts the skirt there; with .55 all round the thigh came through it)
-      const legs=Math.min(1,Math.max(0,(t-.35)/.65))*(.55+C.skirtFrontLeg*Math.max(0,Math.cos(a))),left=legs*Math.min(1,Math.max(0,.5+x/.3)); // (from one leg to the other over a wider band in the middle: over .16 m the front split in two when one knee came up)
-      SI.push(hips,L,R,0);SW.push(1-legs,left,legs-left,0);
+    const t=r/rings,{rx,rz,cz}=prof(t),depth=C.pleatDepth*Math.min(1,t*1.6);
+    for(let s2=0;s2<=seg;s2++){
+      const a=s2/seg*Math.PI*2,saw=((s2/seg*C.pleats)%1),bump=1+depth*(saw-.5)*.5;
+      P.push(Math.sin(a)*rx*bump,yAt(t),cz+Math.cos(a)*rz*bump);U.push(s2/seg*C.plaidRound,t*C.plaidDown);
+      // between two chains (by angle) and two joints (by height)
+      const fa=a/(Math.PI*2)*K,k0=Math.floor(fa),u=fa-k0,fj=Math.min(J-1e-6,t*J),j0=Math.floor(fj),v=fj-j0;
+      SI.push(index(k0,j0),index(k0,j0+1),index(k0+1,j0),index(k0+1,j0+1));SW.push((1-u)*(1-v),(1-u)*v,u*(1-v),u*v);
     }
   }
-  for(let r=0;r<rings;r++)for(let s=0;s<seg;s++){const a=r*(seg+1)+s,b=a+seg+1;I.push(a,b,a+1,a+1,b,b+1);}
+  for(let r=0;r<rings;r++)for(let s2=0;s2<seg;s2++){const a=r*(seg+1)+s2,b=a+seg+1;I.push(a,b,a+1,a+1,b,b+1);}
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(P,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));
   geo.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(SI,4));geo.setAttribute('skinWeight',new THREE.Float32BufferAttribute(SW,4));
   geo.setIndex(I);geo.computeVertexNormals();mats.forEach((_,k)=>geo.addGroup(0,I.length,k));
-  return attach(body,geo,mats);
+  const mesh=new THREE.SkinnedMesh(geo,mats);mesh.frustumCulled=false;body.parent!.add(mesh);mesh.matrix.copy(body.matrix);mesh.matrix.decompose(mesh.position,mesh.quaternion,mesh.scale);
+  mesh.updateMatrixWorld(true);mesh.bind(new THREE.Skeleton(bones),mesh.matrixWorld.clone());
+  // colliders on the thighs (capsules from the hip joint down the thigh), and the spring joints
+  const groups:VRMSpringBoneColliderGroup[]=[];
+  for(const side of ['left','right'] as const){
+    const thigh=vrm.humanoid.getRawBoneNode(`${side}UpperLeg`)!,knee=vrm.humanoid.getRawBoneNode(`${side}LowerLeg`)!;
+    const tail=thigh.worldToLocal(knee.getWorldPosition(new THREE.Vector3())).multiplyScalar(S.thighLength);
+    const collider=new VRMSpringBoneCollider(new VRMSpringBoneColliderShapeCapsule({radius:S.thigh,offset:new THREE.Vector3(),tail}));thigh.add(collider);
+    groups.push({colliders:[collider],name:`skirt-${side}-thigh`});
+  }
+  const manager=vrm.springBoneManager;
+  if(manager)for(const chain of chains)for(let j=0;j<J;j++)
+    manager.addJoint(new VRMSpringBoneJoint(chain[j]!,chain[j+1]!,{hitRadius:S.hitRadius[j],stiffness:S.stiffness[j],gravityPower:S.gravity,gravityDir:new THREE.Vector3(0,-1,0),dragForce:S.drag},groups));
+  manager?.setInitState();
+  return mesh;
 }
 
 /** A tube along a line (from → to), radius by position t (0…1), skinned to two bones blended at the elbow. */

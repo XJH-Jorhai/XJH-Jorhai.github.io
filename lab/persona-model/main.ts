@@ -189,6 +189,10 @@ if(shot)Object.assign(window,{__three:THREE,__camera:()=>active,__model:{
     for(let i=0;i<90;i++)vrm?.update(1/60);
     renderer.render(scene,active);
   },
+  /** A perspective camera from one point to another (for close-ups off the centre line, e.g. a shoulder), then draw. */
+  look(from:[number,number,number],to:[number,number,number],fov=30){
+    camera.fov=fov;camera.updateProjectionMatrix();camera.position.set(...from);camera.lookAt(...to);active=camera;renderer.render(scene,active);
+  },
   /** Landmark heights in metres (bones; the chin from the face mesh at rest), for measuring proportions. */
   landmarks(){
     if(!vrm)return null;vrm.scene.updateMatrixWorld(true);

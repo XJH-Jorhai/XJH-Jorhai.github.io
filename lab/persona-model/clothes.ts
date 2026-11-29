@@ -51,6 +51,8 @@ export const CLOTHES = {
   /** The sleeve: its radius at the shoulder (m), how much fuller at its fullest (m), and how far down that is
    *  (a power: higher, lower; 3.2 puts it about three quarters down the arm). */
   sleeve: [.046,.03,3.2] as [number,number,number],
+  /** The cardigan's own sleeve is cut off here (0…1 down the arm from the seam); the tube is the rest. */
+  sleeveCut: .08,
   /** The ribbed cuff, from here down the arm (0…1 from the seam to the wrist; the sheet's is a tall one). */
   cuffFrom: .84,
   /** Where the sleeves meet the cardigan: this far out from the shoulder joint (m). */
@@ -262,18 +264,22 @@ export function clothes(vrm:VRM){
   {const cp=coat.geometry.attributes.position as THREE.BufferAttribute;let low=Infinity;for(let i=0;i<cp.count;i++)low=Math.min(low,cp.getY(i));
    for(let i=0;i<cp.count;i++){const y=cp.getY(i);if(y<.95)cp.setY(i,.95-(.95-y)*(.95-C.hem)/(.95-low));}cp.needsUpdate=true;}
 
-  // --- sleeves. The T-shirt's sleeve (now the cardigan's) is drawn in onto the sleeve's shape, more and
-  // more towards its hem; the tube goes on from the hem to a ribbed cuff, skinned to the upper and lower arm.
+  // --- sleeves. The cardigan's own sleeve (the T-shirt's) is cut off just past the shoulder, in a clean ring (the
+  // user, 2026-11-29: the sleeve was in two parts, the T-shirt sleeve's ragged hem lying over the tube half way down
+  // the upper arm, with a gap at the armpit); up to the ring it is drawn onto the sleeve's shape, and the tube, from
+  // just inside the ring to the ribbed cuff, is the whole sleeve. The one join is that ring at the shoulder, where a
+  // cardigan has its armhole seam.
   const knitMats=dress(baseMat!,baseOutline,C.coat,C.coatShade,knit()),cuffMats=dress(baseMat!,baseOutline,C.cuff,C.coatShade,rib());
-  const cp=coat.geometry.attributes.position as THREE.BufferAttribute,cu=coat.geometry.attributes.uv as THREE.BufferAttribute,q=new THREE.Vector3(),drawn:[number,number,THREE.Vector3][]=[];
+  const cp=coat.geometry.attributes.position as THREE.BufferAttribute,cu=coat.geometry.attributes.uv as THREE.BufferAttribute,q=new THREE.Vector3(),drawn:[number,number,THREE.Vector3][]=[],beyond=new Set<number>();
   for(const {side,sign,from,to,radius} of arms){
     const axis=to.clone().sub(from),len=axis.length(),dir=axis.clone().normalize();
     const onSleeve=(v:THREE.Vector3)=>Math.sign(v.x)===sign&&Math.abs(v.x)>seam-.03&&Math.hypot(v.y-from.y,v.z-from.z)<C.armhole+.02;
-    let hemT=0;for(let i=0;i<cp.count;i++){q.fromBufferAttribute(cp,i);if(onSleeve(q))hemT=Math.max(hemT,q.clone().sub(from).dot(dir)/len);}
+    const cutT=C.sleeveCut;
     for(let i=0;i<cp.count;i++){
       q.fromBufferAttribute(cp,i);if(!onSleeve(q))continue;
-      const t=q.clone().sub(from).dot(dir)/len,c=from.clone().addScaledVector(dir,t*len),off=q.clone().sub(c),d=off.length()||1;
-      const outer=smooth(-.2,.3,off.x*sign/d),w=smooth(.02,hemT*.7,t),r=d+(radius(t)+.002-.006*smooth(hemT*(.8-.25*outer),hemT*(.95-.25*outer),t)-d)*w; // tucked under the tube near its hem, earlier on the outer side (the edge showed there); on the inner side late (early, it opened a slit at the armpit) // the last third (and the hem's turned-in band) lies just under the sleeve's tube, which covers its edge (lying on it, the edge showed as a step on the upper arm)
+      const t0=q.clone().sub(from).dot(dir)/len,t=Math.min(t0,cutT),c=from.clone().addScaledVector(dir,t*len),off=q.clone().sub(from.clone().addScaledVector(dir,t0*len)),d=off.length()||1;
+      if(t0>cutT)beyond.add(i); // past the ring: moved onto it (and dropped where a whole triangle is past it, below)
+      const w=t0>cutT?1:smooth(-.04,cutT,t),r=d+(radius(t)+.002-d)*w; // drawn onto the sleeve's shape by the ring, just outside the tube
       q.copy(c).addScaledVector(off,r/d);cp.setXYZ(i,q.x,q.y,q.z);drawn.push([i,w,off.clone().normalize()]);
       // the knit runs along the arm here, exactly as on the tube (same angle reference, same scale)
       const bu=new THREE.Vector3(0,1,0).projectOnPlane(dir).normalize(),bv=dir.clone().cross(bu);
@@ -281,9 +287,13 @@ export function clothes(vrm:VRM){
     }
     const el=rest(`${side}LowerArm` as Bone);
     const elbowT=from.distanceTo(el)/len,bones:[number,number]=[boneIndex(`${side}UpperArm` as Bone),boneIndex(`${side}LowerArm` as Bone)];
-    tube(body,from,to,bones,elbowT,radius,hemT*.6,C.cuffFrom+.01,knitMats);
+    tube(body,from,to,bones,elbowT,radius,C.sleeveCut-.04,C.cuffFrom+.01,knitMats); // from just inside the ring
     tube(body,from,to,bones,elbowT,()=>.037,C.cuffFrom,1,cuffMats);
   }
+  // the cardigan's sleeve past the ring goes
+  {const g=coat.geometry,idx=g.index!,keep:number[]=[];
+   for(let t=0;t<g.groups[0]!.count;t+=3){const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);if(beyond.has(a)&&beyond.has(b)&&beyond.has(c))continue;keep.push(a,b,c);}
+   const n=g.groups.length;g.setIndex(keep);g.clearGroups();for(let k=0;k<n;k++)g.addGroup(0,keep.length,k);}
   cp.needsUpdate=true;cu.needsUpdate=true;coat.geometry.computeVertexNormals();
   // where the sleeve lies on the tube it is shaded like the tube (normals straight out from the arm), so the two read as one
   {const cn=coat.geometry.attributes.normal as THREE.BufferAttribute,n=new THREE.Vector3();

@@ -27,6 +27,8 @@ export const SHIRT = {
   /** The shirt hangs from this height down (m), drawing in by this share towards the waist, and is drawn into the
    *  waistband over the last few cm (m). */
   drapeFrom: 1.2, drapeTaper: .05, tuckBlend: .04,
+  /** Under the arm the body reaches this far past the seam, inside the sleeve (m). */
+  underArm: .05,
   /** How much of the body's bone weights come from the nearest skin where it is not wrapped onto it (0…1). */
   skinBones: 0, // (1 tried: the chest took the shoulders' weights and tore at the collarbones)
   /** The body shrink-wraps onto the skin where the skin is nearer than wrapNear (m), not at all beyond wrapFar. */
@@ -121,7 +123,7 @@ export function garments(vrm:VRM){
     // tucked in: from just above the skirt's waistband down, inside the skirt's own outline (clothes.ts skirt(): an
     // ellipse round z 0.02, 0.122 × 0.1 m at the band, widening below), so the band lies over it
     for(let i=0;i<pos.count;i++){p.fromBufferAttribute(pos,i);const k=smooth(C.waist+.035,C.waist+.005,p.y);if(k<=0)continue;
-      const t=Math.max(0,(C.waist-p.y)/(C.waist-C.skirtHem)),q=Math.min(1,t/.45),rx=.122+(.168-.122)*q,rz=.1+(.112-.1)*q,zc=.02-.02*q;
+      const t=Math.max(0,(C.waist-p.y)/(C.waist-C.skirtHem)),q=Math.min(1,t/.45),rx=.13+(.168-.13)*q,rz=.106+(.112-.106)*q,zc=.02-.02*q;
       const dx=p.x,dz=p.z-zc,e=Math.hypot(dx/rx,dz/rz),lim=1-.006/Math.min(rx,rz);if(e<=lim)continue;
       const f=1+(lim/e-1)*k;pos.setXYZ(i,dx*f,p.y,zc+dz*f);}
     pos.needsUpdate=true;}
@@ -133,7 +135,10 @@ export function garments(vrm:VRM){
       wts.set(hipsBone,(wts.get(hipsBone)??0)+k);const top=[...wts].sort((a,b)=>b[1]-a[1]).slice(0,4),sum=top.reduce((a,[,x])=>a+x,0)||1;
       for(let c=0;c<4;c++){si.setComponent(i,c,top[c]?.[0]??0);sw.setComponent(i,c,(top[c]?.[1]??0)/sum);}}
     si.needsUpdate=true;sw.needsUpdate=true;}
-   cleanCut(g,p=>seamX-Math.abs(p.x)); // the shoulder seams
+   // the shoulder seams; under the arm the body runs on into the sleeve a little (it is inside it there), so the
+   // sleeve's opening under the arm is closed by the body (cut at the seam all round, one looked into the sleeve
+   // from the armpit, the user 2026-11-29)
+   {const axisY=rest('leftUpperArm').y;cleanCut(g,p=>seamX+S.underArm*smooth(axisY+.015,axisY-.015,p.y)-Math.abs(p.x));}
    cleanCut(g,p=>p.y<1.2?null:Math.max(Math.hypot(p.x/C.shirtNeck[0],(p.z-cz)/C.shirtNeck[1])-1,10*(C.shirtNeckY-p.y))); // round the neck
    cleanCut(g,p=>p.y-(C.waist-S.tuck)); // the waist, under the skirt's band
    g.computeVertexNormals();}
@@ -200,7 +205,7 @@ export function garments(vrm:VRM){
     g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(new Array(n*4).fill(0),4));g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(Array.from({length:n*4},(_,k)=>k%4?0:1),4));
     mats.forEach((_,k)=>g.addGroup(0,I.length,k));const m=attach(body,g,mats);m.name=name;bodyWeights(m,body,()=>1);return m;};
   // ---- the placket: a band down the middle of the front, a shade darker, and buttons on it
-  {const ys:number[]=[];for(let y=C.shirtNeckY-.02;y>C.waist-S.tuck;y-=.01)ys.push(y);
+  {const ys:number[]=[];for(let y=C.shirtNeckY-.02;y>C.waist+.004;y-=.01)ys.push(y);
    const pm=dress(baseMat!,undefined,C.shirt,C.shirtShade,null)[0]!;pm.color.set('#ECE8E2');pm.side=THREE.DoubleSide;
    strip(ys.map(y=>new THREE.Vector3(0,y,frontAt(y))),.016,.0012,[pm],'placket');
    const bm=dress(baseMat!,undefined,'#F2EEE8','#B9B3BF',null)[0]!;

@@ -249,7 +249,7 @@ function skirt(body:THREE.SkinnedMesh,vrm:VRM,mats:THREE.Material[]){
   // radii (x, z) and centre z at the waist, the hips and the hem, from the body's cross-sections
   const prof=(t:number)=>{
     const lerp=(a:number,b:number,k:number)=>a+(b-a)*k;
-    if(t<.45){const k=t/.45;return {rx:lerp(.122,.168,k),rz:lerp(.1,.112,k),cz:lerp(.02,0,k)};}
+    if(t<.45){const k=t/.45;return {rx:lerp(.13,.168,k),rz:lerp(.106,.112,k),cz:lerp(.02,0,k)};}
     const k=(t-.45)/.55;return {rx:lerp(.168,.198,k),rz:lerp(.112,.145,k),cz:0}; // (a little less flared at the hem: it stood out)
   };
   const yAt=(t:number)=>C.waist+(C.skirtHem-C.waist)*t,at=(a:number,t:number)=>{const {rx,rz,cz}=prof(t);return new THREE.Vector3(Math.sin(a)*rx,yAt(t),cz+Math.cos(a)*rz);};

@@ -65,6 +65,10 @@ export const CLOTHES = {
   armhole: .088,
   /** The shirt collar's fall: how far out (m) and down (m) it turns over at the back and sides (more at the front points). */
   collarOut: .026, collarDrop: .026,
+  /** Round the back and sides the collar's edge lies this far outside (m) and below (m) the cardigan's neckline. */
+  collarOver: [.006,.008] as [number,number],
+  /** …but no further down than this from the stand's top (m): from behind it is a band round the neck, not a sailor collar. */
+  collarMaxDrop: .036,
   /** The shirt's top round the back and sides goes from this far below the neckline (m): it is under the collar. */
   shirtTopCut: .006,
   /** The T-shirt's neckline is cut here (m); the collar covers from here up. */
@@ -376,6 +380,28 @@ export function clothes(vrm:VRM){
     const ribMat=dress(baseMat!,undefined,C.cuff,C.coatShade,rib())[0]!;ribMat.side=THREE.FrontSide;
     coat.material=[...(coat.material as THREE.Material[]),ribMat];
   }
+  // The knit's height on the surface, not in space (the user, 2026-11-29: from above the knit on the shoulders looked
+  // broken): mapped by height, it stretched to long wedges across the shoulders' near-flat tops. Now it is the distance
+  // up the cardigan from the hem along its surface (shortest paths over the mesh): the same as the height where the
+  // cardigan hangs straight, and over the shoulders the true length, so the knit keeps its size. Front and back meet
+  // at the top of the shoulder, where a cardigan has its shoulder seam.
+  {
+    const g=coat.geometry,idx=g.index!,pos=g.attributes.position as THREE.BufferAttribute,uv=g.attributes.uv as THREE.BufferAttribute,n=pos.count;
+    // vertices at one place (the T-shirt's own UV seams split them) are joined for the walk
+    const key=(i:number)=>`${Math.round(pos.getX(i)*1e4)},${Math.round(pos.getY(i)*1e4)},${Math.round(pos.getZ(i)*1e4)}`,rep=new Int32Array(n),first=new Map<string,number>();
+    for(let i=0;i<n;i++){const k=key(i);const f=first.get(k);rep[i]=f??i;if(f===undefined)first.set(k,i);}
+    const adj=new Map<number,Map<number,number>>(),pa=new THREE.Vector3(),pb=new THREE.Vector3();
+    for(let t=0;t<idx.count;t+=3)for(let e=0;e<3;e++){const a2=rep[idx.getX(t+e)]!,b2=rep[idx.getX(t+(e+1)%3)]!;if(a2===b2)continue;pa.fromBufferAttribute(pos,a2);pb.fromBufferAttribute(pos,b2);const d=pa.distanceTo(pb);
+      (adj.get(a2)??adj.set(a2,new Map()).get(a2)!).set(b2,d);(adj.get(b2)??adj.set(b2,new Map()).get(b2)!).set(a2,d);}
+    let low=Infinity;for(const i of adj.keys())low=Math.min(low,pos.getY(i));
+    const dist=new Float64Array(n).fill(Infinity),done=new Uint8Array(n),heap:[number,number][]=[];
+    const push=(d:number,i:number)=>{heap.push([d,i]);let c=heap.length-1;while(c){const p2=(c-1)>>1;if(heap[p2]![0]<=heap[c]![0])break;[heap[p2],heap[c]]=[heap[c]!,heap[p2]!];c=p2;}};
+    const pop=()=>{const top=heap[0]!,last=heap.pop()!;if(heap.length){heap[0]=last;let c=0;for(;;){const l=2*c+1,r=l+1;let m=c;if(l<heap.length&&heap[l]![0]<heap[m]![0])m=l;if(r<heap.length&&heap[r]![0]<heap[m]![0])m=r;if(m===c)break;[heap[m],heap[c]]=[heap[c]!,heap[m]!];c=m;}}return top;};
+    for(const i of adj.keys()){const y=pos.getY(i);if(y<low+.004){dist[i]=y-low;push(dist[i]!,i);}}
+    while(heap.length){const [d,i]=pop();if(done[i])continue;done[i]=1;for(const [j,w] of adj.get(i)!){if(d+w<dist[j]!){dist[j]=d+w;push(d+w,j);}}}
+    for(let i=0;i<n;i++){const d=dist[rep[i]!]!;if(Number.isFinite(d))uv.setY(i,(low+d)*7);}
+    uv.needsUpdate=true;
+  }
   // The knit's wrap-round seam, down the middle of the back: the mapping goes round the body once (u from −4.5 to 4.5),
   // and a triangle across the seam had its texture squeezed back across the whole width, a smeared stripe. Its
   // vertices on the one side get twins on the other (u + 9), so the knit runs on across it.
@@ -504,6 +530,35 @@ export function clothes(vrm:VRM){
   {
     const N=72,V=10,P:number[]=[],I:number[]=[],cz=-.022,open=THREE.MathUtils.degToRad(12);
     const ring=(a:number,rx:number,rz:number,y:number)=>new THREE.Vector3(Math.sin(a)*rx,y,cz+Math.cos(a)*rz);
+    // The cardigan's neckline, measured round the neck (its top edge: height and radius at each angle, smoothed): the
+    // collar's edge lands on it all round, a little outside and below it, so the seam between them is covered (the
+    // user, 2026-11-29: from above, skin showed between the collar and the cardigan, and the shirt's ragged top)
+    const NB=72,edgeY=new Float32Array(NB).fill(-9),edgeR=new Float32Array(NB);
+    {const cpos=coat.geometry.attributes.position as THREE.BufferAttribute;
+     for(let i=0;i<cpos.count;i++){const x=cpos.getX(i),y=cpos.getY(i),z=cpos.getZ(i);if(Math.abs(x)>.13||y<1.2)continue;
+       let a=Math.atan2(x,z-cz);if(a<0)a+=Math.PI*2;const k=Math.floor(a/(Math.PI*2)*NB)%NB;if(y>edgeY[k]!){edgeY[k]=y;edgeR[k]=Math.hypot(x,z-cz);}}}
+    const sm=(arr:Float32Array,k:number)=>{let s2=0,w=0;for(let d=-3;d<=3;d++){const j=((k+d)%NB+NB)%NB;if(edgeY[j]!<-1)continue;const ww=4-Math.abs(d);s2+=arr[j]!*ww;w+=ww;}return w?s2/w:0;};
+    // and how far out the cardigan reaches at each angle and height (the collar stays outside it everywhere: from
+    // behind, the cardigan bulging out under its own neckline came through the collar in patches)
+    const near:[number,number][][]=Array.from({length:NB},()=>[]);
+    {const cpos=coat.geometry.attributes.position as THREE.BufferAttribute;
+     for(let i=0;i<cpos.count;i++){const x=cpos.getX(i),y=cpos.getY(i),z=cpos.getZ(i);if(y<1.25||Math.abs(x)>.16)continue;
+       let a=Math.atan2(x,z-cz);if(a<0)a+=Math.PI*2;const k=Math.floor(a/(Math.PI*2)*NB)%NB;for(const dk of [-1,0,1])near[((k+dk)%NB+NB)%NB]!.push([y,Math.hypot(x,z-cz)]);}}
+    // the cardigan's furthest reach at an angle and height, among its points no further out than `upTo` (the shoulders,
+    // further out at the same height, are not what the collar lies on)
+    const reachAt=(a:number,y:number,upTo:number)=>{const k=Math.floor(((a/(Math.PI*2))*NB%NB+NB)%NB);let r=0;for(const [py,pr] of near[k]!)if(Math.abs(py-y)<.008&&pr<upTo&&pr>r)r=pr;return r;};
+    const edgeAt=(a:number)=>{const f=((a/(Math.PI*2))*NB%NB+NB)%NB,k=Math.floor(f),t=f-k,k2=(k+1)%NB;return {y:sm(edgeY,k)*(1-t)+sm(edgeY,k2)*t,r:sm(edgeR,k)*(1-t)+sm(edgeR,k2)*t};};
+    // how much further out the fall must lie to clear the cardigan, per place, then smoothed round the collar (taken
+    // vertex by vertex it came out as a ruffle): the largest need nearby, then averaged
+    const need=new Float32Array((N+1)*(V+1));
+    for(let i=0;i<=N;i++){const a=open+(Math.PI*2-2*open)*i/N,ed=edgeAt(a),r1=ed.r+C.collarOver[0],y1=Math.max(ed.y-C.collarOver[1],C.neckline+.032-C.collarMaxDrop);
+      for(let k=0;k<=V;k++){const v=k/V;if(v<.4)continue;const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2),y0=C.neckline+.032,r0=.0525;
+        const yy=y0+(y1-y0)*Math.sin(t*Math.PI/2)**.8,r2=r0+(r1-r0)*e+.006*Math.sin(Math.PI*t);
+        need[i*(V+1)+k]=t>.15?Math.min(.012,Math.max(0,reachAt(a,yy,r2+.012)+C.collarOver[0]*.8-r2)):0;}}
+    const smoothNeed=(src:Float32Array,op:'max'|'avg',w:number)=>{const out=new Float32Array(src.length);
+      for(let i=0;i<=N;i++)for(let k=0;k<=V;k++){let m=0,s2=0,c=0;for(let d=-w;d<=w;d++)for(let dk=-1;dk<=1;dk++){const ii=i+d,kk=k+dk;if(ii<0||ii>N||kk<0||kk>V)continue;const x=src[ii*(V+1)+kk]!;m=Math.max(m,x);s2+=x;c++;}
+        out[i*(V+1)+k]=op==='max'?m:s2/c;}return out;};
+    const needS=smoothNeed(smoothNeed(smoothNeed(need,'max',3),'avg',4),'avg',4);
     for(let i=0;i<=N;i++){
       const a=open+(Math.PI*2-2*open)*i/N,front=Math.max(0,1-Math.min(a,Math.PI*2-a)/1.0); // 1 at the opening, 0 from about 57° round
       for(let k=0;k<=V;k++){
@@ -513,7 +568,13 @@ export function clothes(vrm:VRM){
         // the fall: turned down and out over the cardigan's neckline; at the front it runs into a point
         // (shorter and closer at the back and sides, its edge lying on the cardigan's neckline: wider and longer, it went into
         // the cardigan and its edge showed as a jagged white line round the neck, 2026-11-29)
-        else{const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2),back=Math.max(0,-Math.cos(a));q=ring(a,.052+(C.collarOut+.03*front)*e,.053+(C.collarOut-.004+.03*front+.012*back)*e,C.neckline+.032-(C.collarDrop+.045*front*front+.016*back)*e);} // longer at the back, over the cardigan's neckline (shorter, the neck showed between them)
+        else{const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2);
+          // at the front, the points (as on the head turnaround); elsewhere from the stand's top out and down onto the
+          // cardigan's neckline, bowing out a little on the way (a turned-down collar, not a cone)
+          const pt=ring(a,.052+(C.collarOut+.03*front)*e,.053+(C.collarOut-.004+.03*front)*e,C.neckline+.032-(C.collarDrop+.045*front*front)*e);
+          const ed=edgeAt(a),r0=.0525,y0=C.neckline+.032,r1=ed.r+C.collarOver[0],y1=Math.max(ed.y-C.collarOver[1],y0-C.collarMaxDrop);
+          const yy=y0+(y1-y0)*Math.sin(t*Math.PI/2)**.8,r2=r0+(r1-r0)*e+.006*Math.sin(Math.PI*t),rr=r2+needS[i*(V+1)+k]!,on=ring(a,rr,rr,yy);
+          const w=Math.min(1,front*1.6);q=on.lerp(pt,w*w*(3-2*w));}
         P.push(q.x,q.y,q.z);
         if(i&&k)I.push((i-1)*(V+1)+k-1,i*(V+1)+k-1,(i-1)*(V+1)+k,i*(V+1)+k-1,i*(V+1)+k,(i-1)*(V+1)+k);
       }

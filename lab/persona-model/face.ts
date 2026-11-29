@@ -30,6 +30,15 @@ export const FACE = {
   eyeShape: {} as Record<string,number>, irisSize: 1,
   /** Which of the user's repainted textures are used (the smile is kept; the eyes are the base model's, as at step 27). */
   repaint: {skin:true, iris:false, lashes:false},
+  /** The highlights in each eye (the user, 2026-11-29: livelier): the base model's three dots (1.5–3 mm, lost on a
+   *  25 mm iris) reshaped into an anime eye's catchlights, from the iris's centre (m, +x towards her left; +y up),
+   *  their size (m, across × up) and tilt (rad). The light is from her right, above (main.ts), so the big one is up on
+   *  that side, a small one below on the other. Mirrored for the other eye, so both catch the same light. */
+  highlights: [
+    {at:[-.0042,.0058],size:[.0092,.0068],tilt:-.35},
+    {at:[.0055,-.0065],size:[.0038,.0038],tilt:0},
+    {at:[.0072,.0032],size:[.0014,.0014],tilt:0},
+  ] as {at:[number,number],size:[number,number],tilt:number}[],
   /** Off: widening the lower face squared the jaw off with a step at the neck (tried 2026-11-27); the base
    *  model's chin is already close to the sheet's, which is also pointed. */
   reshapeJaw: false,
@@ -125,6 +134,28 @@ export function face(vrm:VRM,s=FACE,images:FaceImages=null){
     // the iris (and its highlight) larger still, filling the eye from lid to lid
     if(s.irisSize!==1)for(const m of byMat(/^(EyeIris|EyeHighlight)_/))reshape(m,p=>{const e=c[p.x>0?0:1]!;p.x=e.x+(p.x-e.x)*s.irisSize;p.y=e.y+(p.y-e.y)*s.irisSize;return p;});
   }
+  // highlights: each of the base model's dots (by size, largest first) moved and reshaped; their morphs (blinking,
+  // looking about) kept, so they move with the eye as before
+  {const hl=byMat(/^EyeHighlight_/)[0],iris=byMat(/^EyeIris_/)[0];
+   if(hl&&iris&&hl.geometry.index){
+    const g=hl.geometry,pos=g.attributes.position as THREE.BufferAttribute,idx=g.index!,ip=iris.geometry.attributes.position as THREE.BufferAttribute;
+    const par=new Int32Array(pos.count).map((_,i)=>i),find=(i:number):number=>{while(par[i]!==i){par[i]=par[par[i]!]!;i=par[i]!;}return i;};
+    for(let t=0;t<idx.count;t+=3){par[find(idx.getX(t+1))]=find(idx.getX(t));par[find(idx.getX(t+2))]=find(idx.getX(t));}
+    const comps=new Map<number,number[]>();for(let t=0;t<idx.count;t++){const i=idx.getX(t),r=find(i),l=comps.get(r)??[];if(!l.includes(i))l.push(i);comps.set(r,l);}
+    // each iris: its centre, and the front of its surface near a point (for the highlights to lie on)
+    const irisC=[0,1].map(k=>{const c=new THREE.Vector3();let n=0;for(let i=0;i<ip.count;i++)if((ip.getX(i)>0)===(k===0)){c.x+=ip.getX(i);c.y+=ip.getY(i);n++;}return c.divideScalar(n||1);});
+    const front=(x:number,y:number)=>{let best=9,z=0;for(let i=0;i<ip.count;i++){const d=(ip.getX(i)-x)**2+(ip.getY(i)-y)**2;if(d<best){best=d;z=ip.getZ(i);}}return z;};
+    for(const k of [0,1]){
+      const side=k===0?1:-1,list=[...comps.values()].filter(l=>(pos.getX(l[0]!)>0)===(k===0));
+      const ext=(l:number[])=>{let a=9,b=-9;for(const i of l){a=Math.min(a,pos.getX(i));b=Math.max(b,pos.getX(i));}return b-a;};
+      list.sort((a,b)=>ext(b)-ext(a));
+      list.forEach((l,j)=>{const h=s.highlights[j];if(!h)return;
+        const c=new THREE.Vector2();for(const i of l)c.add(new THREE.Vector2(pos.getX(i),pos.getY(i)));c.divideScalar(l.length);const r=ext(l)/2||1e-4;
+        const tx=irisC[k]!.x+h.at[0]*side,ty=irisC[k]!.y+h.at[1],tz=front(tx,ty)+.0007,cos=Math.cos(h.tilt*side),sin=Math.sin(h.tilt*side);
+        for(const i of l){const u=(pos.getX(i)-c.x)/r*h.size[0]/2,v=(pos.getY(i)-c.y)/r*h.size[1]/2;pos.setXYZ(i,tx+u*cos-v*sin,ty+u*sin+v*cos,tz);}});
+    }
+    pos.needsUpdate=true;g.computeBoundingSphere();
+   }}
   // skin; the brows and the irises recoloured in their own textures (their shape and shading kept: a colour
   // factor alone only darkens a dark texture)
   for(const m of meshes)for(const mat of Array.isArray(m.material)?m.material:[m.material]){

@@ -22,7 +22,7 @@ export const CLOTHES = {
   // colours taken off the no-hat sheet (2026-11-28): a warm pinkish grey (203,193,200), its shaded side only a little
   // darker (187,176,184), the ribbed bands (placket, hem, cuffs, pocket tops) that darker grey; was a cool lavender
   // with a dark shade that turned the back navy
-  coat: '#CBC1C8', coatShade: '#B2A7B0', cuff: '#B9AEB6', coatInside: '#8E8490',
+  coat: '#CBC1C8', coatShade: '#B2A7B0', cuff: '#B9AEB6', coatInside: '#8E8490', coatInsideFace: '#B8ADB6',
   /** How far the clothes' shade leans to the site's navy (main.ts teisu; default .42): the sheet's cloth is lit almost flat. */
   clothNavy: .15,
   shirt: '#F7F4EE', shirtShade: '#C9C3CF',
@@ -50,9 +50,11 @@ export const CLOTHES = {
   sockTop: .226,
   /** The sleeve: its radius at the shoulder (m), how much fuller at its fullest (m), and how far down that is
    *  (a power: higher, lower; 3.2 puts it about three quarters down the arm). */
-  sleeve: [.046,.03,3.2] as [number,number,number],
+  sleeve: [.043,.033,3.2] as [number,number,number], // (.046 at the shoulder stood the cap out from the shoulder)
   /** The cardigan's own sleeve is cut off here (0…1 down the arm from the seam); the tube is the rest. */
   sleeveCut: .08,
+  /** The armhole seam's width, along the arm (0…1 of its length) before the ring. */
+  armSeam: .02,
   /** The ribbed cuff, from here down the arm (0…1 from the seam to the wrist; the sheet's is a tall one). */
   cuffFrom: .84,
   /** Where the sleeves meet the cardigan: this far out from the shoulder joint (m). */
@@ -61,6 +63,10 @@ export const CLOTHES = {
   ribHem: .03, ribPlacket: .022, pocketX: [.045,.115] as [number,number], pocketY: [.893,.955] as [number,number], ribPocket: .012,
   /** Everything of the T-shirt within this distance of the arm's axis, beyond the seam, is sleeve (m). */
   armhole: .088,
+  /** The shirt collar's fall: how far out (m) and down (m) it turns over at the back and sides (more at the front points). */
+  collarOut: .026, collarDrop: .026,
+  /** The shirt's top round the back and sides goes from this far below the neckline (m): it is under the collar. */
+  shirtTopCut: .006,
   /** The T-shirt's neckline is cut here (m); the collar covers from here up. */
   neckline: 1.306,
 };
@@ -270,14 +276,21 @@ export function clothes(vrm:VRM){
   // just inside the ring to the ribbed cuff, is the whole sleeve. The one join is that ring at the shoulder, where a
   // cardigan has its armhole seam.
   const knitMats=dress(baseMat!,baseOutline,C.coat,C.coatShade,knit()),cuffMats=dress(baseMat!,baseOutline,C.cuff,C.coatShade,rib());
-  const csi=coat.geometry.attributes.skinIndex as THREE.BufferAttribute,csw=coat.geometry.attributes.skinWeight as THREE.BufferAttribute,cp=coat.geometry.attributes.position as THREE.BufferAttribute,cu=coat.geometry.attributes.uv as THREE.BufferAttribute,q=new THREE.Vector3(),drawn:[number,number,THREE.Vector3][]=[],beyond=new Set<number>();
+  const csi=coat.geometry.attributes.skinIndex as THREE.BufferAttribute,csw=coat.geometry.attributes.skinWeight as THREE.BufferAttribute,cp=coat.geometry.attributes.position as THREE.BufferAttribute,cu=coat.geometry.attributes.uv as THREE.BufferAttribute,q=new THREE.Vector3(),drawn:[number,number,THREE.Vector3][]=[],beyond=new Set<number>(),seamVert=new Set<number>();
+  const coatNb=new Map<number,Set<number>>();{const ix=coat.geometry.index!;for(let t=0;t<ix.count;t+=3)for(let e=0;e<3;e++){const a=ix.getX(t+e),b=ix.getX(t+(e+1)%3);(coatNb.get(a)??coatNb.set(a,new Set()).get(a)!).add(b);(coatNb.get(b)??coatNb.set(b,new Set()).get(b)!).add(a);}}
   for(const {side,sign,from,to,radius} of arms){
     const axis=to.clone().sub(from),len=axis.length(),dir=axis.clone().normalize();
     const onSleeve=(v:THREE.Vector3)=>Math.sign(v.x)===sign&&Math.abs(v.x)>seam-.03&&Math.hypot(v.y-from.y,v.z-from.z)<C.armhole+.02;
+    // the seam band's upper edge, straight: a vertex next to it is moved onto it (as the bands' edges, below)
+    const seamAt=C.sleeveCut-C.armSeam,tOf=new Map<number,number>();
+    for(let i=0;i<cp.count;i++){q.fromBufferAttribute(cp,i);if(onSleeve(q))tOf.set(i,q.clone().sub(from).dot(dir)/len-seamAt);}
+    const seamSnap=new Set<number>();
+    for(const [i,f] of tOf){for(const j of coatNb.get(i)??[]){const g2=tOf.get(j);if(g2===undefined||Math.sign(g2)===Math.sign(f))continue;if(Math.abs(f)<=Math.abs(g2)&&Math.abs(f)<.03){seamSnap.add(i);break;}}}
     const cutT=C.sleeveCut,armBone=coat.skeleton.bones.indexOf(vrm.humanoid.getRawBoneNode(`${side}UpperArm` as Bone) as THREE.Bone);
     for(let i=0;i<cp.count;i++){
       q.fromBufferAttribute(cp,i);if(!onSleeve(q))continue;
-      const t0=q.clone().sub(from).dot(dir)/len,t=Math.min(t0,cutT),c=from.clone().addScaledVector(dir,t*len),off=q.clone().sub(from.clone().addScaledVector(dir,t0*len)),d=off.length()||1;
+      const tp=q.clone().sub(from).dot(dir)/len,t0=seamSnap.has(i)?seamAt:tp,t=Math.min(t0,cutT),c=from.clone().addScaledVector(dir,t*len),off=q.clone().sub(from.clone().addScaledVector(dir,tp*len)),d=off.length()||1;
+      if(t0>seamAt-1e-6)seamVert.add(i);
       if(t0>cutT)beyond.add(i); // past the ring: moved onto it (and dropped where a whole triangle is past it, below)
       const w=t0>cutT?1:smooth(-.04,cutT,t),r=d+(radius(t)+.002*(1-smooth(cutT*.4,cutT,t))-d)*w; // drawn onto the sleeve's shape: at the ring exactly on it (the tube's top, inside, meets it there)
       q.copy(c).addScaledVector(off,r/d);cp.setXYZ(i,q.x,q.y,q.z);drawn.push([i,w,off.clone().normalize()]);
@@ -290,9 +303,8 @@ export function clothes(vrm:VRM){
        wts.set(armBone,(wts.get(armBone)??0)+k);
        const top=[...wts].sort((a,b)=>b[1]-a[1]).slice(0,4),sum=top.reduce((a,[,x])=>a+x,0);
        for(let j=0;j<4;j++){csi.setComponent(i,j,top[j]?.[0]??0);csw.setComponent(i,j,(top[j]?.[1]??0)/sum);}}
-      // the knit runs along the arm here, exactly as on the tube (same angle reference, same scale)
-      const bu=new THREE.Vector3(0,1,0).projectOnPlane(dir).normalize(),bv=dir.clone().cross(bu);
-      let ang=Math.atan2(off.dot(bv),off.dot(bu));if(ang<0)ang+=Math.PI*2;cu.setXY(i,ang/(Math.PI*2)*5,t*6);
+      // (the cardigan keeps its own knit mapping up to the ring: mapped along the arm from part way up the
+      // shoulder, it met the body's mapping in a zigzag, the user's "discontinuous, misaligned" knit, 2026-11-29)
     }
     const el=rest(`${side}LowerArm` as Bone);
     const elbowT=from.distanceTo(el)/len,bones:[number,number]=[boneIndex(`${side}UpperArm` as Bone),boneIndex(`${side}LowerArm` as Bone)];
@@ -320,12 +332,33 @@ export function clothes(vrm:VRM){
     // neck, as on the sheet's back view; it stopped at the top of the V)
     const NB=48,neckTop=new Float32Array(NB).fill(-9),bin=(x:number,z:number)=>Math.min(NB-1,Math.floor((Math.atan2(x,z-centreZ)/(Math.PI*2)+.5)*NB));
     for(let i=0;i<pos.count;i++){const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);if(Math.abs(x)<.11&&y>1.2){const k=bin(x,z);neckTop[k]=Math.max(neckTop[k]!,y);}}
+    // its top, between the bins, interpolated (stepped, the band's lower edge was a staircase)
+    const neckAt=(x:number,z:number)=>{const f=(Math.atan2(x,z-centreZ)/(Math.PI*2)+.5)*NB-.5,k=Math.floor(f),w=f-k,a=neckTop[((k%NB)+NB)%NB]!,b=neckTop[(((k+1)%NB)+NB)%NB]!;return a<-1?b:b<-1?a:a+(b-a)*w;};
+    // Clean band edges (the user, 2026-11-29: "broken edges"): the bands are made of whole triangles, so their edges
+    // went in steps along the knit's triangles. Each edge is a line; a vertex next to it (with a neighbour on the
+    // other side, and nearer the line than that neighbour) is moved onto it, so a row of triangle edges runs along
+    // the line and the band's edge is straight.
+    {
+      const lines:[(x:number,y:number,z:number)=>number|null,(i:number,f:number)=>void][]=[
+        [(x,y,z)=>z>centreZ&&y<C.vTop+.004?(y>C.vBottom?Math.abs(x)-vHalf(y):Math.abs(x))-C.ribPlacket:null,(i,f)=>pos.setX(i,pos.getX(i)-Math.sign(pos.getX(i))*f)], // placket
+        [(_x,y)=>y-(C.hem+C.ribHem),(i,f)=>pos.setY(i,pos.getY(i)-f)],                                                    // hem band
+        [(x,y,z)=>Math.abs(x)<.105&&y>1.2&&(z<centreZ||y>C.vTop-.01)?y-(neckAt(x,z)-C.ribPlacket):null,(i,f)=>pos.setY(i,pos.getY(i)-f)], // neck
+      ];
+      const nb=new Map<number,Set<number>>();for(let t=0;t<idx.count;t+=3)for(let e=0;e<3;e++){const a=idx.getX(t+e),b=idx.getX(t+(e+1)%3);(nb.get(a)??nb.set(a,new Set()).get(a)!).add(b);(nb.get(b)??nb.set(b,new Set()).get(b)!).add(a);}
+      for(const [fn,move] of lines){
+        const f=new Map<number,number>();for(const i of nb.keys()){const v=fn(pos.getX(i),pos.getY(i),pos.getZ(i));if(v!==null)f.set(i,v);}
+        const snap:[number,number][]=[];
+        for(const [i,fi] of f){for(const j of nb.get(i)!){const fj=f.get(j);if(fj===undefined||Math.sign(fj)===Math.sign(fi)||fi===0)continue;if(Math.abs(fi)<=Math.abs(fj)&&Math.abs(fi)<.008){snap.push([i,fi]);break;}}}
+        for(const [i,fi] of snap)move(i,fi);
+      }
+      pos.needsUpdate=true;
+    }
     const ribbed=(x:number,y:number,z:number)=>{
-      if(y<C.hem+C.ribHem)return true;                                                   // hem band
-      if(Math.abs(x)<.105&&y>1.2&&y>neckTop[bin(x,z)]!-C.ribPlacket&&(z<centreZ||y>C.vTop-.01))return true; // round the neck
+      if(y<C.hem+C.ribHem+1e-4)return true;                                              // hem band
+      if(Math.abs(x)<.105&&y>1.2&&y>neckAt(x,z)-C.ribPlacket-1e-4&&(z<centreZ||y>C.vTop-.01))return true; // round the neck
       if(z>centreZ){
         const edge=y>C.vBottom?Math.abs(x)-vHalf(y):Math.abs(x);                          // placket: along the V's edge, then down the front
-        if(edge>-.001&&edge<C.ribPlacket&&y<C.vTop+.004)return true;
+        if(edge>-.001&&edge<C.ribPlacket+1e-4&&y<C.vTop+.004)return true;
         if(Math.abs(x)>C.pocketX[0]&&Math.abs(x)<C.pocketX[1]&&y>C.pocketY[1]-C.ribPocket&&y<C.pocketY[1])return true; // pocket tops
       }
       return false;
@@ -334,12 +367,38 @@ export function clothes(vrm:VRM){
     for(let t=0;t<count;t+=3){
       const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);
       const x=(pos.getX(a)+pos.getX(b)+pos.getX(c))/3,y=(pos.getY(a)+pos.getY(b)+pos.getY(c))/3,z=(pos.getZ(a)+pos.getZ(b)+pos.getZ(c))/3;
-      (ribbed(x,y,z)?banded:plain).push(a,b,c);
+      // the armhole seam: a narrow band round the ring where the sleeve is set in (the knit turns from the body's
+      // direction to the arm's there; with the band it reads as the seam the sheet draws, not as a misprint)
+      (ribbed(x,y,z)||(seamVert.has(a)&&seamVert.has(b)&&seamVert.has(c))?banded:plain).push(a,b,c);
     }
     g.setIndex([...plain,...banded]);g.clearGroups();
     g.addGroup(0,plain.length,0);g.addGroup(plain.length,banded.length,2);g.addGroup(0,plain.length+banded.length,1);
     const ribMat=dress(baseMat!,undefined,C.cuff,C.coatShade,rib())[0]!;ribMat.side=THREE.FrontSide;
     coat.material=[...(coat.material as THREE.Material[]),ribMat];
+  }
+  // The knit's wrap-round seam, down the middle of the back: the mapping goes round the body once (u from −4.5 to 4.5),
+  // and a triangle across the seam had its texture squeezed back across the whole width, a smeared stripe. Its
+  // vertices on the one side get twins on the other (u + 9), so the knit runs on across it.
+  {
+    const g=coat.geometry,idx=g.index!,A=g.attributes,uv=A.uv as THREE.BufferAttribute,n=uv.count,period=9;
+    const extra:number[]=[],twin=new Map<number,number>();
+    const arr=Array.from(idx.array as ArrayLike<number>);
+    for(let t=0;t<arr.length;t+=3){
+      const us=[0,1,2].map(e=>uv.getX(arr[t+e]!));if(Math.max(...us)-Math.min(...us)<period/2)continue;
+      for(let e=0;e<3;e++){const i=arr[t+e]!;if(uv.getX(i)>0)continue;let j=twin.get(i);if(j===undefined){j=n+extra.length;extra.push(i);twin.set(i,j);}arr[t+e]=j;}
+    }
+    if(extra.length){
+      for(const [k,a] of Object.entries(A)){const at=a as THREE.BufferAttribute,s2=at.itemSize,src=at.array as ArrayLike<number>,Ctor=(at.array as Float32Array).constructor as Float32ArrayConstructor;
+        const out=new Ctor((n+extra.length)*s2);out.set(src as Float32Array);extra.forEach((i,q)=>{for(let c=0;c<s2;c++)out[(n+q)*s2+c]=src[i*s2+c]!;if(k==='uv')out[(n+q)*s2]=src[i*s2]!+period;});
+        g.setAttribute(k,new THREE.BufferAttribute(out,s2,at.normalized));}
+      const groups=g.groups.map(x=>({...x}));g.setIndex(arr);g.clearGroups();for(const x of groups)g.addGroup(x.start,x.count,x.materialIndex);
+    }
+  }
+  // Its inside, seen at the top of the V and round the neck: its own back faces, a shade darker (without, only the dark
+  // outline hull showed there, as dark flaps at the V's top corners)
+  {
+    const hide=new THREE.MeshBasicMaterial({visible:false}),inMat=dress(baseMat!,undefined,C.coatInsideFace,C.coatShade,knit())[0]!;inMat.side=THREE.BackSide;
+    const inside=new THREE.SkinnedMesh(coat.geometry,[hide,inMat,hide]);inside.frustumCulled=false;inside.bind(coat.skeleton,coat.bindMatrix);coat.parent!.add(inside);
   }
 
   // --- skirt
@@ -434,6 +493,12 @@ export function clothes(vrm:VRM){
     const m=ribbonMat.clone() as MToonMaterial;m.side=THREE.DoubleSide;
     carry('upperChest',new THREE.Mesh(g,m),origin);
   }
+  // the shirt's own top round the back and sides (the T-shirt's neckline, cut in steps) is under the cardigan and the
+  // collar's stand: it goes (between them it showed as a jagged white edge, 2026-11-29); in front, in the V, it stays
+  {const sg=shirt.geometry,sp=sg.attributes.position as THREE.BufferAttribute,ix=sg.index!,keep:number[]=[];
+   const hidden=(i:number)=>sp.getY(i)>C.neckline-C.shirtTopCut&&!(sp.getZ(i)>.0&&Math.abs(sp.getX(i))<.07);
+   for(let t=0;t<ix.count;t+=3){const a=ix.getX(t),b=ix.getX(t+1),c=ix.getX(t+2);if(hidden(a)&&hidden(b)&&hidden(c))continue;keep.push(a,b,c);}
+   const n=sg.groups.length||1;sg.setIndex(keep);sg.clearGroups();for(let k=0;k<n;k++)sg.addGroup(0,keep.length,k);}
   // the shirt's collar, all round the neck: a stand, and a fall turned down over the cardigan's neckline,
   // open at the front and coming to a point on each side of the bow (as on the head turnaround)
   {
@@ -446,7 +511,9 @@ export function clothes(vrm:VRM){
         // the stand: from the shirt's cut edge (wide) in to the neck and up
         if(v<.4){const t=v/.4;q=ring(a,.068-.016*t,.06-.007*t,C.neckline-.004+.036*t);}
         // the fall: turned down and out over the cardigan's neckline; at the front it runs into a point
-        else{const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2);q=ring(a,.052+.045*e+.012*front*e,.053+.04*e+.012*front*e,C.neckline+.032-(.042+.03*front*front)*e);}
+        // (shorter and closer at the back and sides, its edge lying on the cardigan's neckline: wider and longer, it went into
+        // the cardigan and its edge showed as a jagged white line round the neck, 2026-11-29)
+        else{const t=(v-.4)/.6,e=Math.sin(t*Math.PI/2),back=Math.max(0,-Math.cos(a));q=ring(a,.052+(C.collarOut+.03*front)*e,.053+(C.collarOut-.004+.03*front+.012*back)*e,C.neckline+.032-(C.collarDrop+.045*front*front+.016*back)*e);} // longer at the back, over the cardigan's neckline (shorter, the neck showed between them)
         P.push(q.x,q.y,q.z);
         if(i&&k)I.push((i-1)*(V+1)+k-1,i*(V+1)+k-1,(i-1)*(V+1)+k,i*(V+1)+k-1,i*(V+1)+k,(i-1)*(V+1)+k);
       }

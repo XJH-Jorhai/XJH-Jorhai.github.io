@@ -239,9 +239,9 @@ export function subdivide(g:THREE.BufferGeometry){
 // slipped between two chains)
 export const SKIRT = {chains:24, joints:3,
   /** Per segment from the waist down: how stiffly it keeps its shape, and its radius for collisions (m). */
-  stiffness:[3.2,1.8,1.2], hitRadius:[.015,.026,.03], gravity:.35, drag:.5,
+  stiffness:[3,1.6,1.1], hitRadius:[.015,.026,.03], gravity:.45, drag:.5, // (gravity .35 and stiffer: the skirt stood out, not hanging, the user 2026-11-29)
   /** The thighs' colliders: radius (m), and how far down the thigh they reach (share of its length). */
-  thigh:.08, thighLength:1,
+  thigh:.074, thighLength:1,
 };
 function skirt(body:THREE.SkinnedMesh,vrm:VRM,mats:THREE.Material[]){
   const S=SKIRT,K=S.chains,J=S.joints;
@@ -250,7 +250,7 @@ function skirt(body:THREE.SkinnedMesh,vrm:VRM,mats:THREE.Material[]){
   const prof=(t:number)=>{
     const lerp=(a:number,b:number,k:number)=>a+(b-a)*k;
     if(t<.45){const k=t/.45;return {rx:lerp(.122,.168,k),rz:lerp(.1,.112,k),cz:lerp(.02,0,k)};}
-    const k=(t-.45)/.55;return {rx:lerp(.168,.215,k),rz:lerp(.112,.16,k),cz:0};
+    const k=(t-.45)/.55;return {rx:lerp(.168,.198,k),rz:lerp(.112,.145,k),cz:0}; // (a little less flared at the hem: it stood out)
   };
   const yAt=(t:number)=>C.waist+(C.skirtHem-C.waist)*t,at=(a:number,t:number)=>{const {rx,rz,cz}=prof(t);return new THREE.Vector3(Math.sin(a)*rx,yAt(t),cz+Math.cos(a)*rz);};
   // the bones: chain k at angle 2πk/K, joint j at t = j/J (0 at the waist, its pivot), its tip at the hem

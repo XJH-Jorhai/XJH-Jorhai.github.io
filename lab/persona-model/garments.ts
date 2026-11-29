@@ -21,6 +21,12 @@ export const SHIRT = {
   ease: .007,
   /** The sleeve's extra fullness at its fullest (m), and the radius round the arm's axis that counts as arm (m). */
   sleeveFull: .012, armRadius: .075,
+  /** Under the arm, at the shoulder, the sleeve takes skin this far from the arm's axis (m), so it reaches the body's edge
+   *  all round (with .075 everywhere, the armpit was left open). */
+  armRadiusTop: .115,
+  /** The shirt hangs from this height down (m), drawing in by this share towards the waist, and is drawn into the
+   *  waistband over the last few cm (m). */
+  drapeFrom: 1.2, drapeTaper: .05, tuckBlend: .04,
   /** How much of the body's bone weights come from the nearest skin where it is not wrapped onto it (0…1). */
   skinBones: 0, // (1 tried: the chest took the shoulders' weights and tore at the collarbones)
   /** The body shrink-wraps onto the skin where the skin is nearer than wrapNear (m), not at all beyond wrapFar. */
@@ -97,6 +103,36 @@ export function garments(vrm:VRM){
      for(let c=0;c<4;c++){si.setComponent(i,c,top[c]?.[0]??0);sw.setComponent(i,c,(top[c]?.[1]??0)/sum);}
    }
    pos.needsUpdate=true;si.needsUpdate=true;sw.needsUpdate=true;
+   // Hanging (the user, 2026-11-29: the shirt hugged her waist like a skin; cloth falls from the chest): below the
+   // chest, at each angle round her, the shirt stands no further in than the furthest it reaches above (down to that
+   // height), so it falls straight from the bust and the shoulder blades; just above the skirt it is drawn in to the
+   // waistband, as it is tucked in.
+   {const NB=64,cz0=-.01,yTop=S.drapeFrom,yTuck=C.waist-S.tuck,ang=(x:number,z:number)=>((Math.atan2(x,z-cz0)/(Math.PI*2)+1)%1)*NB,HB=40;
+    const reach=new Float32Array(NB*HB),hb=(y:number)=>Math.max(0,Math.min(HB-1,Math.floor((yTop-y)/(yTop-yTuck)*HB)));
+    for(let i=0;i<pos.count;i++){const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);if(y>yTop+.02||y<yTuck||Math.abs(x)>seamX)continue;const b=Math.floor(ang(x,z))%NB,h=y>yTop?0:hb(y);reach[b*HB+h]=Math.max(reach[b*HB+h]!,Math.hypot(x,z-cz0));}
+    for(let b=0;b<NB;b++)for(let h=1;h<HB;h++)reach[b*HB+h]=Math.max(reach[b*HB+h]!,reach[b*HB+h-1]!); // the furthest above, carried down
+    const sm=(b:number,h:number)=>{let s2=0,w=0;for(let d=-2;d<=2;d++){const ww=3-Math.abs(d);s2+=reach[(((b+d)%NB+NB)%NB)*HB+h]!*ww;w+=ww;}return s2/w;};
+    const p=new THREE.Vector3();
+    for(let i=0;i<pos.count;i++){p.fromBufferAttribute(pos,i);if(p.y>yTop||p.y<yTuck-.02||Math.abs(p.x)>seamX-.02)continue;
+      const r=Math.hypot(p.x,p.z-cz0);if(r<1e-4)continue;
+      const fall=smooth(yTop,yTop-.05,p.y),tuck=smooth(yTuck+S.tuckBlend,yTuck,p.y),side=1-smooth(seamX-.06,seamX-.02,Math.abs(p.x));
+      const want=Math.max(r,sm(Math.floor(ang(p.x,p.z))%NB,hb(p.y))*(1-S.drapeTaper*(yTop-p.y)/(yTop-yTuck))),r2=r+(want-r)*fall*(1-tuck)*side;
+      pos.setXYZ(i,p.x*r2/r,p.y,cz0+(p.z-cz0)*r2/r);}
+    // tucked in: from just above the skirt's waistband down, inside the skirt's own outline (clothes.ts skirt(): an
+    // ellipse round z 0.02, 0.122 × 0.1 m at the band, widening below), so the band lies over it
+    for(let i=0;i<pos.count;i++){p.fromBufferAttribute(pos,i);const k=smooth(C.waist+.035,C.waist+.005,p.y);if(k<=0)continue;
+      const t=Math.max(0,(C.waist-p.y)/(C.waist-C.skirtHem)),q=Math.min(1,t/.45),rx=.122+(.168-.122)*q,rz=.1+(.112-.1)*q,zc=.02-.02*q;
+      const dx=p.x,dz=p.z-zc,e=Math.hypot(dx/rx,dz/rz),lim=1-.006/Math.min(rx,rz);if(e<=lim)continue;
+      const f=1+(lim/e-1)*k;pos.setXYZ(i,dx*f,p.y,zc+dz*f);}
+    pos.needsUpdate=true;}
+   // where it is tucked in it moves with the hips, as the skirt's band does (on the spine's weights, it turned against
+   // the skirt when she walked and came out at her side)
+   {const hipsBone=torso.skeleton.bones.indexOf(vrm.humanoid.getRawBoneNode('hips') as THREE.Bone);
+    for(let i=0;i<pos.count;i++){const k=smooth(C.waist+.05,C.waist,pos.getY(i));if(k<=0)continue;
+      const wts=new Map<number,number>();for(let c=0;c<4;c++){const x=sw.getComponent(i,c)*(1-k);if(x>0){const b=si.getComponent(i,c);wts.set(b,(wts.get(b)??0)+x);}}
+      wts.set(hipsBone,(wts.get(hipsBone)??0)+k);const top=[...wts].sort((a,b)=>b[1]-a[1]).slice(0,4),sum=top.reduce((a,[,x])=>a+x,0)||1;
+      for(let c=0;c<4;c++){si.setComponent(i,c,top[c]?.[0]??0);sw.setComponent(i,c,(top[c]?.[1]??0)/sum);}}
+    si.needsUpdate=true;sw.needsUpdate=true;}
    cleanCut(g,p=>seamX-Math.abs(p.x)); // the shoulder seams
    cleanCut(g,p=>p.y<1.2?null:Math.max(Math.hypot(p.x/C.shirtNeck[0],(p.z-cz)/C.shirtNeck[1])-1,10*(C.shirtNeckY-p.y))); // round the neck
    cleanCut(g,p=>p.y-(C.waist-S.tuck)); // the waist, under the skirt's band
@@ -108,7 +144,7 @@ export function garments(vrm:VRM){
   const armAxis=(['left','right'] as const).map(side=>({a:rest(`${side}UpperArm`),b:rest(`${side}Hand`)}));
   const armT=(p:THREE.Vector3)=>{const {a,b}=armAxis[p.x>0?0:1]!,d=b.clone().sub(a),t=Math.max(0,Math.min(1,p.clone().sub(a).dot(d)/d.lengthSq()));return {t,dist:p.distanceTo(a.clone().addScaledVector(d,t))};};
   const sleeveEase=(p:THREE.Vector3)=>{const {t}=armT(p);return S.ease+.0012+S.sleeveFull*Math.sin(Math.PI*Math.min(1,t/.92))**1.3;};
-  const sleeves=grow(body,skin,(_,p)=>Math.abs(p.x)>seamX-S.overlap&&armT(p).dist<S.armRadius,(_,p)=>sleeveEase(p),p=>[p.x,p.y],mats); // (at the seam a hair over the body's edge, which it covers)
+  const sleeves=grow(body,skin,(_,p)=>Math.abs(p.x)>seamX-S.overlap&&armT(p).dist<S.armRadius+(S.armRadiusTop-S.armRadius)*(1-smooth(.08,.22,armT(p).t)),(_,p)=>sleeveEase(p),p=>[p.x,p.y],mats); // (at the seam a hair over the body's edge, which it covers)
   sleeves.name='shirt-sleeves';
   {const g=sleeves.geometry;
    cleanCut(g,p=>Math.abs(p.x)-(seamX-S.overlap));

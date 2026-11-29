@@ -26,18 +26,22 @@
   .props .row {display:flex;gap:6px;margin-top:8px;}
   .props .row button {font:inherit;color:inherit;background:var(--paper);border:1.5px solid var(--navy);padding:3px 8px;cursor:pointer;}
   .props textarea {width:100%;box-sizing:border-box;margin-top:6px;font:11px/1.3 inherit;color:inherit;background:transparent;border:1px dashed var(--navy);resize:none;}
+  .hud.motions {bottom:52px;}
+  .hud .label {letter-spacing:.12em;margin-right:2px;}
+  @media (max-width:700px){.hud.motions {bottom:auto;top:60px;}}
   body.shot .hud,body.shot .tag,body.shot .status,body.shot .props {display:none;}
 </style>
 </head>
 <body>
 <div class="ground"></div>
 <canvas id="stage"></canvas>
-<div class="tag">Persona model · lab · step 42 领口重做</div>
+<div class="tag">Persona model · lab · step 43 动作</div>
 <div class="status" id="status">loading…</div>
 <details class="props" open><summary>比例 · proportions</summary><div id="sliders"></div>
   <div class="row"><button type="button" id="props-reset">重置</button><button type="button" id="props-copy">复制数值</button></div>
   <textarea id="props-out" rows="4" readonly aria-label="当前数值"></textarea>
 </details>
+<div class="hud motions" id="motions" aria-label="动作"><span class="label">动作</span></div>
 <div class="hud">
   <button type="button" data-act="spin" aria-pressed="false">自转</button>
   <button type="button" data-act="front">正面</button>

@@ -20,6 +20,7 @@ import {proportions,shape,SHAPE,type Body} from './shape';
 import {face,FACE,faceImages} from './face';
 import {clothes} from './clothes';
 import {headwear, type Headwear} from './headwear';
+import {MOTIONS,BONES,stand,type Pose} from './motions';
 
 const NAVY=new THREE.Color('#083366'),RED=new THREE.Color('#EF3025');
 const params=new URLSearchParams(location.search),shot=params.has('shot');
@@ -79,15 +80,15 @@ function teisu(vrm:VRM,on:boolean){
   });
 }
 
-// A pose: arms down from the T pose, elbows a little bent.
-function pose(vrm:VRM){
-  const b=(name:Parameters<VRM['humanoid']['getNormalizedBoneNode']>[0])=>vrm.humanoid.getNormalizedBoneNode(name);
-  const sl=body.slope; // sloping shoulders (shape.ts SHAPE.body): the collarbones down, the arms back up by as much
-  b('leftShoulder')!.rotation.z=-sl;b('rightShoulder')!.rotation.z=sl;
-  b('leftUpperArm')!.rotation.z=-1.18+sl;b('rightUpperArm')!.rotation.z=1.18-sl;
-  b('leftLowerArm')!.rotation.y=.18;b('rightLowerArm')!.rotation.y=-.18;
-  b('leftHand')!.rotation.z=-.12;b('rightHand')!.rotation.z=.12;
+// A pose (motions.ts): every bone a motion can move set to it at once (blend 1) or eased towards it (blend < 1).
+// The sloping shoulders (shape.ts SHAPE.body) are part of every pose: the collarbones down, the arms back up by as much.
+const euler=new THREE.Euler(),quat=new THREE.Quaternion();
+function applyPose(vrm:VRM,p:Pose,blend=1){
+  for(const n of BONES){const node=vrm.humanoid.getNormalizedBoneNode(n);if(!node)continue;const r=p[n]??[0,0,0];
+    quat.setFromEuler(euler.set(r[0],r[1],r[2]));if(blend>=1)node.quaternion.copy(quat);else node.quaternion.slerp(quat,blend);}
 }
+function pose(vrm:VRM){applyPose(vrm,stand(body.slope,0,false));}
+let motion=MOTIONS[0]!,motionT=0;
 
 let vrm:VRM|null=null,spin=false,yawGoal:number|null=null,wear:Headwear|null=null;
 const loader=new GLTFLoader();loader.register(parser=>new VRMLoaderPlugin(parser));
@@ -101,6 +102,7 @@ faceImages.then(images=>loader.parse(bytes.buffer,'./',gltf=>{
   wear=headwear(vrm,hairMat!);proportions(vrm);pose(vrm);teisu(vrm,true);
   if(vrm.lookAt)vrm.lookAt.target=gaze;
   buildSliders();
+  {const row=document.getElementById('motions')!;for(const m of MOTIONS){const b=document.createElement('button');b.type='button';b.dataset.motion=m.id;b.textContent=m.label;b.setAttribute('aria-pressed',String(m===motion));row.append(b);}}
   status.textContent='';ready=true;
 },err=>{status.textContent='failed to load the model';console.error(err);}));
 let ready=false;
@@ -132,6 +134,8 @@ function buildSliders(){
 const azimuth=(deg:number)=>{const r=controls.getDistance(),t=controls.target,a=THREE.MathUtils.degToRad(deg);camera.position.set(t.x+Math.sin(a)*r,camera.position.y,t.z+Math.cos(a)*r);controls.update();};
 document.querySelector('.hud')!.addEventListener('click',e=>{
   const btn=(e.target as Element).closest('button');if(!btn||!vrm)return;
+  if(btn.dataset.motion){motion=MOTIONS.find(m=>m.id===btn.dataset.motion)??MOTIONS[0]!;motionT=0;
+    document.querySelectorAll('[data-motion]').forEach(x=>x.setAttribute('aria-pressed',String(x===btn)));return;}
   const act=btn.dataset.act;
   if(act==='spin'){spin=!spin;btn.setAttribute('aria-pressed',String(spin));}
   else if(act==='hat'){const on=btn.getAttribute('aria-pressed')!=='true';btn.setAttribute('aria-pressed',String(on));wear?.setHat(on);}
@@ -146,7 +150,7 @@ function frame(){
   if(vrm){
     const b=(name:Parameters<VRM['humanoid']['getNormalizedBoneNode']>[0])=>vrm!.humanoid.getNormalizedBoneNode(name)!;
     if(!still){
-      b('chest').rotation.x=Math.sin(t*1.6)*.018;b('spine').rotation.z=Math.sin(t*.55)*.012;b('hips').rotation.z=Math.sin(t*.55)*-.01;
+      motionT+=dt;applyPose(vrm,motion.at(motionT,body.slope),1-Math.exp(-dt*9));
       if(t>nextBlink){blinkAt=t;nextBlink=t+2.4+Math.random()*3.5;}
       const k=blinkAt<0?1:(t-blinkAt)/.16;vrm.expressionManager?.setValue('blink',k<1?Math.sin(k*Math.PI):0);
     }
@@ -174,11 +178,14 @@ if(shot)Object.assign(window,{__three:THREE,__camera:()=>active,__model:{
   get vrm(){return vrm;},
   setHat(on:boolean){wear?.setHat(on);},
   setBody(b:Partial<Body>){if(vrm){Object.assign(body,b);proportions(vrm,body);pose(vrm);}},
+  /** A motion at a moment (s), set at once (for still renders); then let the hair's springs settle. */
+  motion(id:string,t:number){if(!vrm)return;const m=MOTIONS.find(x=>x.id===id)??MOTIONS[0]!;applyPose(vrm,m.at(t,body.slope));for(let i=0;i<90;i++)vrm.update(1/60);},
+  motions:MOTIONS.map(m=>m.id),
   view(deg:number,orthographic=false,dist=4.6,eyeY=1.0,targetY=.86){
     still=true;pointerOn=false;
     if(vrm){
       vrm.expressionManager?.setValue('blink',0);
-      for(const n of ['chest','spine','hips','neck'] as const){const node=vrm.humanoid.getNormalizedBoneNode(n)!;node.rotation.x=0;node.rotation.z=0;if(n==='neck')node.rotation.y=0;}
+      {const node=vrm.humanoid.getNormalizedBoneNode('neck')!;node.rotation.set(0,0,0);} // (the body keeps the pose it was given: setBody, motion)
       gaze.position.set(0,1.35,2);
     }
     const a=THREE.MathUtils.degToRad(deg),c=orthographic?ortho:camera,r=orthographic?10:dist,y=orthographic?.8:eyeY;

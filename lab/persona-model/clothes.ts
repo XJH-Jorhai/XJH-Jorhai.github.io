@@ -45,6 +45,8 @@ export const CLOTHES = {
   /** V opening: from the collar down to here (sheet: 0.778 C), and its half-width at the collar. */
   vBottom: 1.06, vTop: 1.3, vWidth: .066,
   /** Skirt: waist and hem heights (hem 0.50 C on the sheet), pleat count and depth. */
+  /** The skirt's front follows the thighs this much more than its sides and back (0….45). */
+  skirtFrontLeg: .38,
   waist: .985, skirtHem: .708, pleats: 30, pleatDepth: .1,
   /** Sock tops above the soles, measured as 0.44 of the knee's height. */
   sockTop: .226,
@@ -72,6 +74,8 @@ export const CLOTHES = {
   /** The neck's centre (z, m; measured off the body at 1.32 m), and the necklines round it: ellipses (across, front to
    *  back; m) and the height of the level part behind the neck (m). The cardigan's lies out on the shoulders, round the
    *  collar; the shirt's close in, where the collar's stand rises from it. */
+  /** The shirt reaches this far out from the middle (m); beyond, the cardigan covers it. */
+  shirtHalf: .095,
   neckZ: -.027, /** In front, the cardigan's level neckline reaches this far from the neck's centre (m). */ frontR: .102, /** The neck band's width, in the neckline cut's measure (10 per m, so about 2 cm). */ neckRib: .2, coatNeck: [.095,.07] as [number,number], coatNeckY: 1.3, shirtNeck: [.06,.052] as [number,number], shirtNeckY: 1.298,
   /** The T-shirt's neckline is cut here (m); the collar covers from here up. */
   neckline: 1.306,
@@ -167,6 +171,32 @@ function cleanCut(g:THREE.BufferGeometry,f:(p:THREE.Vector3)=>number|null,onto?:
   for(let t=0;t<idx.count;t+=3){const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);if(away(a)||away(b)||away(c))continue;keep.push(a,b,c);}
   const groups=g.groups.length||1;g.setIndex(keep);g.clearGroups();for(let k=0;k<groups;k++)g.addGroup(0,keep.length,k);
 }
+/**
+ * Bone weights from the body's own skin (the user, 2026-11-29: raising the arms tore the cardigan open at the shoulders):
+ * a garment grown from the T-shirt kept its weights, made for a short-sleeved shirt and never for a raised arm, and the
+ * sleeve tubes moved with the arm bones alone. Each garment vertex takes the weights of the nearest point of the body's
+ * skin (which does not tear), by `w(p)` (0 keeps its own, 1 takes the body's), so cloth and skin bend alike.
+ */
+function bodyWeights(dst:THREE.SkinnedMesh,body:THREE.SkinnedMesh,w:(p:THREE.Vector3)=>number){
+  const bp=body.geometry.attributes.position as THREE.BufferAttribute,bsi=body.geometry.attributes.skinIndex as THREE.BufferAttribute,bsw=body.geometry.attributes.skinWeight as THREE.BufferAttribute;
+  const used=new Set<number>();{const ix=body.geometry.index!;for(let t=0;t<ix.count;t++)used.add(ix.getX(t));}
+  const pts:number[]=[];for(const i of used)if(bp.getY(i)>.8)pts.push(i);
+  const g=dst.geometry,pos=g.attributes.position as THREE.BufferAttribute,si=g.attributes.skinIndex as THREE.BufferAttribute,sw=g.attributes.skinWeight as THREE.BufferAttribute;
+  const map=new Map<number,number>();body.skeleton.bones.forEach((b,i)=>map.set(i,dst.skeleton.bones.indexOf(b)));
+  const p=new THREE.Vector3();
+  for(let i=0;i<pos.count;i++){
+    p.fromBufferAttribute(pos,i);const k=w(p);if(k<=0)continue;
+    let best=-1,bd=Infinity;for(const j of pts){const d=(bp.getX(j)-p.x)**2+(bp.getY(j)-p.y)**2+(bp.getZ(j)-p.z)**2;if(d<bd){bd=d;best=j;}}
+    if(best<0)continue;
+    const wts=new Map<number,number>();
+    for(let c=0;c<4;c++){const x=sw.getComponent(i,c)*(1-k);if(x>0){const b=si.getComponent(i,c);wts.set(b,(wts.get(b)??0)+x);}}
+    for(let c=0;c<4;c++){const x=bsw.getComponent(best,c)*k,b=map.get(bsi.getComponent(best,c))!;if(x>0&&b>=0)wts.set(b,(wts.get(b)??0)+x);}
+    const top=[...wts].sort((a,b)=>b[1]-a[1]).slice(0,4),sum=top.reduce((a,[,x])=>a+x,0)||1;
+    for(let c=0;c<4;c++){si.setComponent(i,c,top[c]?.[0]??0);sw.setComponent(i,c,(top[c]?.[1]??0)/sum);}
+  }
+  si.needsUpdate=true;sw.needsUpdate=true;
+}
+
 function attach(src:THREE.SkinnedMesh,geo:THREE.BufferGeometry,mats:THREE.Material[]){
   const mesh=new THREE.SkinnedMesh(geo,mats);mesh.frustumCulled=false;mesh.bind(src.skeleton,src.bindMatrix);src.parent!.add(mesh);return mesh;
 }
@@ -219,7 +249,8 @@ function skirt(body:THREE.SkinnedMesh,vrm:VRM,mats:THREE.Material[]){
       const x=Math.sin(a)*rx*bump,z=cz+Math.cos(a)*rz*bump;
       P.push(x,y,z);U.push(s/seg*C.plaidRound,t*C.plaidDown);
       // the top follows the hips; lower down the thighs pull their side
-      const legs=Math.min(1,Math.max(0,(t-.35)/.65))*.55,left=legs*Math.min(1,Math.max(0,.5+x/.16));
+      // (more at the front: a knee raised in front lifts the skirt there; with .55 all round the thigh came through it)
+      const legs=Math.min(1,Math.max(0,(t-.35)/.65))*(.55+C.skirtFrontLeg*Math.max(0,Math.cos(a))),left=legs*Math.min(1,Math.max(0,.5+x/.3)); // (from one leg to the other over a wider band in the middle: over .16 m the front split in two when one knee came up)
       SI.push(hips,L,R,0);SW.push(1-legs,left,legs-left,0);
     }
   }
@@ -325,7 +356,11 @@ export function clothes(vrm:VRM){
    cleanCut(coat.geometry,coatNeckF);
    const fs=cut(C.shirtNeck[0],C.shirtNeck[1],C.shirtNeckY,C.shirtNeckY,null);
    shirtNeckF=p=>p.y<1.2?null:fs(p);
-   cleanCut(shirt.geometry,shirtNeckF);shirt.geometry.computeVertexNormals();}
+   cleanCut(shirt.geometry,shirtNeckF);
+   // and only where it can be seen (the V, round the neck under the collar): out towards the shoulders, under the
+   // cardigan, it went (its arm-cut edge came out through the cardigan when she raised her arms)
+   cleanCut(shirt.geometry,p=>C.shirtHalf-Math.abs(p.x));
+   shirt.geometry.computeVertexNormals();}
 
   // --- sleeves. The cardigan's own sleeve (the T-shirt's) is cut off just past the shoulder, in a clean ring (the
   // user, 2026-11-29: the sleeve was in two parts, the T-shirt sleeve's ragged hem lying over the tube half way down
@@ -366,7 +401,10 @@ export function clothes(vrm:VRM){
     const el=rest(`${side}LowerArm` as Bone);
     const elbowT=from.distanceTo(el)/len,bones:[number,number]=[boneIndex(`${side}UpperArm` as Bone),boneIndex(`${side}LowerArm` as Bone)];
     // from just inside the ring: up to it a little narrower, so its top is hidden under the cardigan; at it, the same circle
-    tube(body,from,to,bones,elbowT,t=>radius(t)-.004*smooth(cutT,cutT-.03,t),C.sleeveCut-.09,C.cuffFrom+.01,knitMats); // (from further up: under the arm, starting just inside the ring, a slit opened onto the skin)
+    const sleeveTube=tube(body,from,to,bones,elbowT,t=>radius(t)-.004*smooth(cutT,cutT-.03,t),C.sleeveCut-.09,C.cuffFrom+.01,knitMats); // (from further up: under the arm, starting just inside the ring, a slit opened onto the skin)
+    // the sleeve's top bends with the shoulder's skin, as the cardigan does at the ring (on the arm bones alone, it swung
+    // away from the cardigan when the arm was raised); further down, the arm's bones
+    bodyWeights(sleeveTube,body,p=>{const t=p.clone().sub(from).dot(dir)/len;return 1-smooth(cutT+.02,cutT+.14,t);});
     tube(body,from,to,bones,elbowT,()=>.037,C.cuffFrom,1,cuffMats);
   }
   // the cardigan's sleeve past the ring goes
@@ -374,6 +412,9 @@ export function clothes(vrm:VRM){
    for(let t=0;t<g.groups[0]!.count;t+=3){const a=idx.getX(t),b=idx.getX(t+1),c=idx.getX(t+2);if(beyond.has(a)&&beyond.has(b)&&beyond.has(c))continue;keep.push(a,b,c);}
    const n=g.groups.length;g.setIndex(keep);g.clearGroups();for(let k=0;k<n;k++)g.addGroup(0,keep.length,k);}
   cp.needsUpdate=true;cu.needsUpdate=true;csi.needsUpdate=true;csw.needsUpdate=true;coat.geometry.computeVertexNormals();
+  // the cardigan and the shirt above the waist bend with the body's skin (below, round the hips, they keep the
+  // T-shirt's weights: the body's there follow the thighs, and the hem would walk with the legs)
+  for(const m of [coat,shirt])bodyWeights(m,body,p=>smooth(1.02,1.12,p.y));
   // where the sleeve lies on the tube it is shaded like the tube (normals straight out from the arm), so the two read as one
   {const cn=coat.geometry.attributes.normal as THREE.BufferAttribute,n=new THREE.Vector3();
    for(const [i,w,radial] of drawn){n.fromBufferAttribute(cn,i).lerp(radial,w).normalize();cn.setXYZ(i,n.x,n.y,n.z);}cn.needsUpdate=true;}

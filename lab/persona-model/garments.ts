@@ -19,8 +19,12 @@ type Bone=Parameters<VRM['humanoid']['getRawBoneNode']>[0];
 export const SHIRT = {
   /** How far out from the skin (m): body, sleeves. */
   ease: .007,
+  /** The sleeve's extra fullness at its fullest (m), and the radius round the arm's axis that counts as arm (m). */
+  sleeveFull: .012, armRadius: .075,
+  /** How much of the body's bone weights come from the nearest skin where it is not wrapped onto it (0…1). */
+  skinBones: 0, // (1 tried: the chest took the shoulders' weights and tore at the collarbones)
   /** The body shrink-wraps onto the skin where the skin is nearer than wrapNear (m), not at all beyond wrapFar. */
-  wrapNear: .03, wrapFar: .055,
+  wrapNear: .02, wrapFar: .09, // (to .055 the wrap ended in a step down her side under the arm)
   /** …and only out from the middle by this much (m, starting, full). */
   wrapFrom: [.075,.12] as [number,number],
   /** The shoulder seam, this far out from the shoulder joint (m); the sleeve reaches this far in under the body's edge. */
@@ -80,13 +84,15 @@ export function garments(vrm:VRM){
    for(let i=0;i<pos.count;i++){
      // only out at the shoulders, where the sleeves join (over the front and back it keeps the T-shirt's own smooth shape:
      // wrapped there too, it creased where the skin under the chest gives out)
-     p.fromBufferAttribute(pos,i);const side=smooth(S.wrapFrom[0],S.wrapFrom[1],Math.abs(p.x));if(side<=0)continue;
-     const {j,d}=nearestSkin(p),atSeam=smooth(seamX-.04,seamX-.015,Math.abs(p.x)),k=Math.max(side*(1-smooth(S.wrapNear,S.wrapFar,d)),atSeam*(d<.07?1:0));if(k<=0||j<0)continue; // at the seam always on the skin, where the sleeve meets it
+     // Its bones come from the skin everywhere (the T-shirt's own weights, made for a T-shirt, folded the sides into
+     // creases when an arm came up, 2026-11-29): from the nearest point of her torso's skin.
+     p.fromBufferAttribute(pos,i);const side=smooth(S.wrapFrom[0],S.wrapFrom[1],Math.abs(p.x));
+     const {j,d}=nearestSkin(p),atSeam=smooth(seamX-.04,seamX-.015,Math.abs(p.x)),k=Math.max(side*(1-smooth(S.wrapNear,S.wrapFar,d)),atSeam*(d<.07?1:0));if(j<0)continue; // at the seam always on the skin, where the sleeve meets it
      const target=new THREE.Vector3(skinPos.getX(j)+skinNor.getX(j)*S.ease,skinPos.getY(j)+skinNor.getY(j)*S.ease,skinPos.getZ(j)+skinNor.getZ(j)*S.ease);
      p.lerp(target,k);pos.setXYZ(i,p.x,p.y,p.z);
-     const wts=new Map<number,number>();
-     for(let c=0;c<4;c++){const x=sw.getComponent(i,c)*(1-k);if(x>0){const b=si.getComponent(i,c);wts.set(b,(wts.get(b)??0)+x);}}
-     for(let c=0;c<4;c++){const x=skinSW.getComponent(j,c)*k,b=map.get(skinSI.getComponent(j,c))!;if(x>0&&b>=0)wts.set(b,(wts.get(b)??0)+x);}
+     const kw=Math.max(k,S.skinBones),wts=new Map<number,number>();
+     for(let c=0;c<4;c++){const x=sw.getComponent(i,c)*(1-kw);if(x>0){const b=si.getComponent(i,c);wts.set(b,(wts.get(b)??0)+x);}}
+     for(let c=0;c<4;c++){const x=skinSW.getComponent(j,c)*kw,b=map.get(skinSI.getComponent(j,c))!;if(x>0&&b>=0)wts.set(b,(wts.get(b)??0)+x);}
      const top=[...wts].sort((a,b)=>b[1]-a[1]).slice(0,4),sum=top.reduce((a,[,x])=>a+x,0)||1;
      for(let c=0;c<4;c++){si.setComponent(i,c,top[c]?.[0]??0);sw.setComponent(i,c,(top[c]?.[1]??0)/sum);}
    }
@@ -96,7 +102,14 @@ export function garments(vrm:VRM){
    cleanCut(g,p=>p.y-(C.waist-S.tuck)); // the waist, under the skirt's band
    g.computeVertexNormals();}
   // the sleeves: the arms' skin, from just inside the seam (under the body's edge) to the wrists
-  const sleeves=grow(body,skin,(_,p)=>Math.abs(p.x)>seamX-S.overlap&&p.y>1.0&&p.y<1.45,()=>S.ease+.0012,p=>[p.x,p.y],mats); // (a hair over the body's edge, which it covers)sleeves.name='shirt-sleeves';
+  // The arm's skin only: within a cylinder round the arm's axis (shoulder joint to wrist, at rest, the T pose), beyond the
+  // seam (chosen by x alone, the skin down her sides under the arm came with it, and lay over the shirt's body as a
+  // second layer with an edge). Looser than the body: a blouse sleeve, fullest over the forearm, eased in at the cuff.
+  const armAxis=(['left','right'] as const).map(side=>({a:rest(`${side}UpperArm`),b:rest(`${side}Hand`)}));
+  const armT=(p:THREE.Vector3)=>{const {a,b}=armAxis[p.x>0?0:1]!,d=b.clone().sub(a),t=Math.max(0,Math.min(1,p.clone().sub(a).dot(d)/d.lengthSq()));return {t,dist:p.distanceTo(a.clone().addScaledVector(d,t))};};
+  const sleeveEase=(p:THREE.Vector3)=>{const {t}=armT(p);return S.ease+.0012+S.sleeveFull*Math.sin(Math.PI*Math.min(1,t/.92))**1.3;};
+  const sleeves=grow(body,skin,(_,p)=>Math.abs(p.x)>seamX-S.overlap&&armT(p).dist<S.armRadius,(_,p)=>sleeveEase(p),p=>[p.x,p.y],mats); // (at the seam a hair over the body's edge, which it covers)
+  sleeves.name='shirt-sleeves';
   {const g=sleeves.geometry;
    cleanCut(g,p=>Math.abs(p.x)-(seamX-S.overlap));
    for(const a of arms)cleanCut(g,p=>Math.sign(p.x)!==a.sign||!onArm(p)?null:-(p.clone().sub(a.wr).dot(a.dir)+S.cuffBack));
